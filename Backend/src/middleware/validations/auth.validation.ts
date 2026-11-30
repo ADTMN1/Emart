@@ -40,21 +40,21 @@ export const loginValidation = [
 
 export const updateProfileValidation = [
   body('firstName')
-    .optional()
+    .optional({ values: 'falsy' })
     .trim()
     .isLength({ min: 2, max: 50 })
     .withMessage('First name must be between 2 and 50 characters')
     .matches(/^[a-zA-Z\s'-]+$/)
     .withMessage('First name can only contain letters, spaces, hyphens, and apostrophes'),
   body('lastName')
-    .optional()
+    .optional({ values: 'falsy' })
     .trim()
     .isLength({ min: 2, max: 50 })
     .withMessage('Last name must be between 2 and 50 characters')
     .matches(/^[a-zA-Z\s'-]+$/)
     .withMessage('Last name can only contain letters, spaces, hyphens, and apostrophes'),
   body('phone')
-    .optional()
+    .optional({ values: 'falsy' })
     .trim()
     .matches(/^[\d\s\-\+\(\)]+$/)
     .withMessage('Please provide a valid phone number')

@@ -1,15 +1,14 @@
 import * as React from 'react'
-import { User, Mail, Lock, Phone, Shield, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react'
+import { User, Mail, Lock, Phone, Shield, AlertCircle, CheckCircle2, Loader2, Eye, EyeOff } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/Card'
 import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/contexts/AuthContext'
-import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 const AdminSettings: React.FC = () => {
-  const { user, updateProfile: updateAuthProfile } = useAuth()
+  const { user, updateProfile: updateAuthProfile, changePassword: changeAuthPassword } = useAuth()
   const { toast } = useToast()
 
   // Profile form state
@@ -25,6 +24,9 @@ const AdminSettings: React.FC = () => {
   const [confirmPassword, setConfirmPassword] = React.useState('')
   const [savingPassword, setSavingPassword] = React.useState(false)
   const [passwordError, setPasswordError] = React.useState<string | null>(null)
+  const [showCurrentPassword, setShowCurrentPassword] = React.useState(false)
+  const [showNewPassword, setShowNewPassword] = React.useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = React.useState(false)
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -32,8 +34,6 @@ const AdminSettings: React.FC = () => {
     setPasswordError(null)
     try {
       await updateAuthProfile({ firstName, lastName, phone, email })
-      // Also call the API directly to ensure backend is updated
-      await api.put('/auth/profile', { firstName, lastName, phone, email })
       toast({ variant: 'success', title: 'Profile updated', description: 'Your profile has been saved.' })
     } catch (err: any) {
       toast({ variant: 'error', title: 'Update failed', description: err.message || 'Could not update profile.' })
@@ -55,7 +55,7 @@ const AdminSettings: React.FC = () => {
     }
     setSavingPassword(true)
     try {
-      await api.post('/auth/change-password', { currentPassword, newPassword })
+      await changeAuthPassword(currentPassword, newPassword, confirmPassword)
       toast({ variant: 'success', title: 'Password changed', description: 'Your password has been updated.' })
       setCurrentPassword('')
       setNewPassword('')
@@ -175,37 +175,70 @@ const AdminSettings: React.FC = () => {
             )}
             <div className="space-y-1.5">
               <label className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Current Password</label>
-              <Input
-                type="password"
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                placeholder="Enter current password"
-                disabled={savingPassword}
-                required
-              />
+              <div className="relative">
+                <Input
+                  type={showCurrentPassword ? 'text' : 'password'}
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  placeholder="Enter current password"
+                  disabled={savingPassword}
+                  className="pr-11"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowCurrentPassword((s) => !s)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-muted-foreground hover:text-foreground hover:bg-muted rounded-md transition-colors"
+                  aria-label={showCurrentPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showCurrentPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
             <div className="space-y-1.5">
               <label className="text-xs font-bold uppercase tracking-wide text-muted-foreground">New Password</label>
-              <Input
-                type="password"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Enter new password (min 8 characters)"
-                disabled={savingPassword}
-                required
-              />
+              <div className="relative">
+                <Input
+                  type={showNewPassword ? 'text' : 'password'}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Enter new password (min 8 characters)"
+                  disabled={savingPassword}
+                  className="pr-11"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewPassword((s) => !s)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-muted-foreground hover:text-foreground hover:bg-muted rounded-md transition-colors"
+                  aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
               <p className="text-xs text-muted-foreground">Must be at least 8 characters long</p>
             </div>
             <div className="space-y-1.5">
               <label className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Confirm New Password</label>
-              <Input
-                type="password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Confirm new password"
-                disabled={savingPassword}
-                required
-              />
+              <div className="relative">
+                <Input
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Confirm new password"
+                  disabled={savingPassword}
+                  className="pr-11"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword((s) => !s)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-muted-foreground hover:text-foreground hover:bg-muted rounded-md transition-colors"
+                  aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
             <div className="flex justify-end pt-2">
               <Button type="submit" size="sm" disabled={savingPassword}>
