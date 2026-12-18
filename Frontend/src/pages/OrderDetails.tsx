@@ -31,6 +31,7 @@ interface OrderItem {
   product: Product
   pkg: string
   quantity: number
+  priceAtPurchase: number
   status: string
   vendor: string
 }
@@ -317,7 +318,7 @@ const OrderDetails: React.FC = () => {
                             <Badge variant="success" size="sm">{row.product.condition}</Badge>
                               <div className="flex items-center gap-4">
                                 <span className="text-xs text-muted-foreground">Qty: {row.quantity}</span>
-                                <span className="font-bold">{formatCurrency(row.product.price * row.quantity, 'USD')}</span>
+                                <span className="font-bold">{formatCurrency(Number(row.priceAtPurchase) * Number(row.quantity), 'USD')}</span>
                               </div>
                           </div>
                         </div>
