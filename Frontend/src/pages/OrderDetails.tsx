@@ -30,7 +30,7 @@ import { useNavigate } from 'react-router-dom'
 interface OrderItem {
   product: Product
   pkg: string
-  qty: number
+  quantity: number
   status: string
   vendor: string
 }
@@ -294,8 +294,13 @@ const OrderDetails: React.FC = () => {
                       </div>
                       <div className="flex gap-4">
                         <Link to={`/product/${row.product.id}`} className="h-20 w-20 shrink-0 rounded-xl overflow-hidden bg-muted border border-border">
-                          <OptimizedImage
-                            src={row.product.image || row.product.images?.[0] || ''}
+                            <OptimizedImage
+                              src={
+                                row.product.image ||
+                                row.product.images?.[0] ||
+                                row.product.productImages?.[0]?.url ||
+                                ''
+                              }
                             alt={row.product.name}
                             size="thumb"
                             context="thumbnail"
@@ -310,10 +315,10 @@ const OrderDetails: React.FC = () => {
                           </Link>
                           <div className="flex items-center justify-between pt-2">
                             <Badge variant="success" size="sm">{row.product.condition}</Badge>
-                            <div className="flex items-center gap-4">
-                              <span className="text-xs text-muted-foreground">Qty: {row.qty}</span>
-                              <span className="font-bold">{formatCurrency(row.product.price * row.qty, 'USD')}</span>
-                            </div>
+                              <div className="flex items-center gap-4">
+                                <span className="text-xs text-muted-foreground">Qty: {row.quantity}</span>
+                                <span className="font-bold">{formatCurrency(row.product.price * row.quantity, 'USD')}</span>
+                              </div>
                           </div>
                         </div>
                       </div>

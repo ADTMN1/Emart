@@ -2,6 +2,8 @@ import prisma from '../config/database';
 import { NotFoundError, ValidationError } from '../utils/errors';
 import { OrderFilters, PaginationParams } from '../types';
 import { Prisma } from '@prisma/client';
+import emailService from './email.service';
+import config from '../config/env';
 
 /**
  * Address projection shared by the billing and shipping relations of the
@@ -109,6 +111,9 @@ export class OrderService {
             select: {
               id: true,
               name: true,
+              price: true,
+              image: true,
+              images: true,
               condition: true,
               source: true,
               // Admin-only: which seller store provides each item (Phase 7).
@@ -220,6 +225,7 @@ export class OrderService {
 
     return {
       ...rest,
+      itemsCount: (order as any).items?.length ?? 0,
       billingAddress: project(billingAddressId),
       shippingAddress: project(shippingAddressId),
     };
@@ -647,7 +653,132 @@ export class OrderService {
       });
     }
 
+    // Send order notification emails — never let email failures affect order creation.
+    try {
+      await this.sendOrderNotificationEmails(order, userId);
+    } catch {
+      // Email failures are logged by the email service; order creation must not fail.
+    }
+
     return order;
+  }
+
+  /**
+   * Sends order confirmation and seller notification emails after an order is
+   * created. All email failures are caught internally so they never propagate
+   * to the order creation flow.
+   *
+   * Only marketplace sellers (sourceType === 'SELLER') receive notifications.
+   * CJ supplier products are excluded — they do not generate seller emails.
+   * Each seller receives only their own order items.
+   */
+  private async sendOrderNotificationEmails(order: any, userId: string): Promise<void> {
+    // Fetch customer details
+    const customer = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { email: true, firstName: true, lastName: true },
+    });
+
+    const orderUrl = `${config.frontendUrl.replace(/\/+$/, '')}/orders/${order.id}`;
+
+    const customerName = `${customer?.firstName ?? ''} ${customer?.lastName ?? ''}`.trim() || 'Customer';
+
+    const emailItems = (order.items || []).map((item: any) => ({
+      name: item.product?.name || 'Unknown Product',
+      quantity: item.quantity,
+      price: item.priceAtPurchase,
+    }));
+
+    // ---- Customer confirmation email (only when customer has an email) ----
+    if (customer?.email) {
+      const shippingAddress = order.shippingAddress
+        ? [
+            order.shippingAddress.fullName,
+            order.shippingAddress.addressLine,
+            order.shippingAddress.city,
+            order.shippingAddress.state,
+            order.shippingAddress.postalCode,
+            order.shippingAddress.country,
+          ]
+            .filter(Boolean)
+            .join(', ')
+        : '';
+
+      try {
+        await emailService.sendOrderConfirmationEmail({
+          to: customer.email,
+          customerName,
+          orderNumber: order.orderNumber,
+          orderDate: order.createdAt.toISOString(),
+          items: emailItems,
+          subtotal: order.subtotal,
+          serviceFees: order.serviceFees,
+          shippingCosts: order.domesticShipping + order.internationalShipping,
+          insurance: order.insurance,
+          total: order.total,
+          paymentStatus: order.paymentStatus,
+          shippingAddress,
+          orderUrl,
+        });
+      } catch (err) {
+        // Email failure must not fail order creation. Log only safe, non-sensitive info.
+        console.error('[OrderService] Order confirmation email failed:', err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    // ---- Group items by marketplace seller (exclude CJ supplier products) ----
+    const sellerGroups = new Map<string, { items: typeof emailItems }>();
+    for (const item of order.items || []) {
+      const product = item.product;
+      if (!product || product.sourceType !== 'SELLER' || !product.sellerId) continue;
+      const sellerId = product.sellerId as string;
+      if (!sellerGroups.has(sellerId)) {
+        sellerGroups.set(sellerId, { items: [] });
+      }
+      sellerGroups.get(sellerId)!.items.push({
+        name: product.name,
+        quantity: item.quantity,
+        price: item.priceAtPurchase,
+      });
+    }
+
+    if (sellerGroups.size === 0) return;
+
+    // ---- Fetch seller profiles with user emails ----
+    const sellerIds = [...sellerGroups.keys()];
+    const sellerProfiles = await prisma.sellerProfile.findMany({
+      where: { id: { in: sellerIds } },
+      include: {
+        user: {
+          select: { email: true, firstName: true, lastName: true },
+        },
+      },
+    });
+
+    const profileById = new Map(sellerProfiles.map((p) => [p.id, p]));
+
+    // ---- Send seller notification emails ----
+    for (const [sellerId, group] of sellerGroups) {
+      const profile = profileById.get(sellerId);
+      if (!profile?.user?.email) continue;
+
+      const sellerName = `${profile.user.firstName ?? ''} ${profile.user.lastName ?? ''}`.trim() || 'Seller';
+
+      try {
+        await emailService.sendSellerOrderNotificationEmail({
+          to: profile.user.email,
+          sellerName,
+          storeName: profile.storeName,
+          orderNumber: order.orderNumber,
+          customerName,
+          items: group.items,
+          orderUrl,
+        });
+      } catch (err) {
+        // Email failure must not fail order creation. Log only safe, non-sensitive info.
+        console.error('[OrderService] Seller order notification email failed:', err instanceof Error ? err.message : String(err));
+      }
+    }
   }
 
   async getOrders(userId: string, filters: OrderFilters, pagination: PaginationParams) {
