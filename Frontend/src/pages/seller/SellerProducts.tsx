@@ -132,10 +132,16 @@ export default function SellerProducts() {
               {pagination.total} product{pagination.total === 1 ? '' : 's'} in your store
             </p>
           </div>
-          <Button onClick={() => navigate('/seller/products/new')}>
-            <Plus className="h-4 w-4" />
-            Add Product
-          </Button>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => navigate('/seller/products/cj')}>
+              <Package className="h-4 w-4" />
+              CJ Catalog
+            </Button>
+            <Button onClick={() => navigate('/seller/products/new')}>
+              <Plus className="h-4 w-4" />
+              Add Product
+            </Button>
+          </div>
         </div>
 
         {/* Filters */}

@@ -27,6 +27,7 @@ import {
   Settings2,
   ShieldCheck,
   Store,
+  Truck,
   User,
   X,
   XCircle,
@@ -97,6 +98,7 @@ const NAV: NavNode[] = [
     children: [
       { kind: 'leaf', label: 'All Products', to: '/seller/products', icon: LayoutList, end: true },
       { kind: 'leaf', label: 'Add Product', to: '/seller/products/new', icon: PlusCircle },
+      { kind: 'leaf', label: 'CJ Supplier Catalog', to: '/seller/products/cj', icon: Truck },
       { kind: 'leaf', label: 'Inventory', to: '/seller/products/inventory', icon: Boxes },
     ],
   },
@@ -125,6 +127,7 @@ const PAGE_LABELS: Array<{ match: (path: string) => boolean; label: string }> = 
   { match: (p) => p === '/seller', label: 'Overview' },
   { match: (p) => p === '/seller/products', label: 'All Products' },
   { match: (p) => p === '/seller/products/new', label: 'Add Product' },
+  { match: (p) => p === '/seller/products/cj', label: 'CJ Supplier Catalog' },
   { match: (p) => /^\/seller\/products\/[^/]+\/edit$/.test(p), label: 'Edit Product' },
   { match: (p) => p === '/seller/products/inventory', label: 'Inventory' },
   { match: (p) => p === '/seller/orders/requests', label: 'Order Requests' },
@@ -473,7 +476,7 @@ export const SellerCenterLayout: React.FC = () => {
             size="sm"
             className={cn('w-full', sidebarCollapsed && 'lg:justify-center lg:px-2')}
             title="Back to Marketplace"
-            onClick={() => navigate('/')}
+            onClick={() => navigate('/marketplace')}
           >
             <ExternalLink className="mr-2 h-4 w-4 shrink-0" />
             {!sidebarCollapsed && <span>Back to Marketplace</span>}
@@ -572,7 +575,7 @@ export const SellerCenterLayout: React.FC = () => {
                       <button
                         onClick={() => {
                           setAccountOpen(false);
-                          navigate('/');
+                          navigate('/marketplace');
                         }}
                         className="mt-0.5 flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-foreground/80 transition-colors hover:bg-muted"
                       >

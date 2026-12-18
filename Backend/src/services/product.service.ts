@@ -454,6 +454,13 @@ export class ProductService {
       };
     }
 
+    if (typeof createData.sellerId === 'string' && createData.sellerId) {
+      createData.sellerProfile = {
+        connect: { id: createData.sellerId },
+      };
+      delete createData.sellerId;
+    }
+
     // Remove any explicit null fields to avoid Prisma trying to set null
     Object.keys(createData).forEach((k) => {
       if (createData[k] === null) delete createData[k];

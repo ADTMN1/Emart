@@ -36,10 +36,11 @@ app.get('/health', async (_req, res) => {
 // Public storage: the public namespaces (product images, seller shop media) are
 // served straight off disk. Mounted before the request logger and before the
 // no-store API cache policy so assets keep their long-lived immutable caching.
-app.use(uploadsRoutes);
-
-// Middleware
+// CORS must be applied before static storage routes so cross-origin image
+// requests (e.g. frontend on :5173 loading images from :5000) include
+// Access-Control-Allow-Origin headers.
 app.use(cors({ origin: config.cors.origin, credentials: true }));
+app.use(uploadsRoutes);
 app.use(compression({
   level: 6,
   threshold: 1024,

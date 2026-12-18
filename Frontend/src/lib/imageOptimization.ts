@@ -73,6 +73,75 @@ const OBJECT_PUBLIC = '/storage/v1/object/public/'
 const RENDER_PUBLIC = '/storage/v1/render/image/public/'
 
 /**
+ * Derive the public asset origin from VITE_ASSET_BASE_URL or VITE_API_URL.
+ *
+ * Strips any trailing /api/vN suffix so we get the bare origin used for
+ * serving /uploads/... and other public assets. Falls back to
+ * http://localhost:5000 for local development.
+ */
+function getAssetOrigin(): string {
+  const raw = (
+    (typeof import.meta !== 'undefined' && import.meta.env?.VITE_ASSET_BASE_URL) ||
+    process.env.VITE_ASSET_BASE_URL ||
+    (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) ||
+    process.env.VITE_API_URL ||
+    'http://localhost:5000'
+  ).replace(/\/+$/, '')
+
+  return raw.replace(/\/api\/v\d+$/, '')
+}
+
+/**
+ * Centralized image URL resolver.
+ *
+ * Converts any image URL or path returned by the backend into a
+ * browser-loadable absolute URL. Handles:
+ *   - Absolute HTTPS URLs (passed through, localhost origins rewritten)
+ *   - Relative /uploads/... paths (resolved against asset origin)
+ *   - Legacy http://localhost:5000/... URLs (origin rewritten to backend)
+ *   - Supabase storage URLs (passed through for transformation pipeline)
+ *   - Local development URLs (VITE_API_URL fallback)
+ *
+ * Never resolves /uploads/... against the Vite frontend origin — images
+ * are served by the backend, not the frontend dev server.
+ */
+export function resolveImageUrl(url: string | undefined | null): string {
+  if (!url) return getPlaceholderImage()
+
+  try {
+    const urlObj = new URL(url)
+
+    // Supabase storage URLs pass through to the transformation pipeline.
+    if (isSupabaseStorageUrl(url)) return url
+
+    // Localhost origins must never reach a visitor's browser: rewrite to
+    // the configured backend origin so production visitors load images
+    // from the backend, not their own machine.
+    if (
+      urlObj.hostname === 'localhost' ||
+      urlObj.hostname === '127.0.0.1' ||
+      urlObj.hostname === '0.0.0.0'
+    ) {
+      return `${getAssetOrigin()}${urlObj.pathname}${urlObj.search}`
+    }
+
+    // Absolute HTTPS URL with a non-localhost origin: pass through.
+    return url
+  } catch {
+    // Not a valid absolute URL — treat as a relative path below.
+  }
+
+  // Relative path starting with / (e.g. /uploads/products/example.png):
+  // resolve against the backend origin, never the Vite frontend origin.
+  if (url.startsWith('/')) {
+    return `${getAssetOrigin()}${url}`
+  }
+
+  // Anything else: pass through unchanged.
+  return url
+}
+
+/**
  * Check if a URL is a Supabase Storage URL that supports transformations.
  * Recognizes both the raw object endpoint and the render endpoint.
  */
@@ -156,12 +225,11 @@ export function getOptimizedImageUrl(
   size: ImageSize = 'medium',
   useWebP: boolean = true
 ): string {
-  // Return placeholder if no URL
-  if (!url) {
-    return getPlaceholderImage()
-  }
+  // Resolve against the backend origin first (handles localhost rewrites,
+  // relative /uploads/... paths, Supabase passthrough, etc.).
+  url = resolveImageUrl(url)
 
-  // If not a Supabase URL, return original (local assets, external URLs,
+  // If not a Supabase URL, return original (placeholder, external URLs,
   // data: placeholders, invalid/empty URLs all pass through untouched).
   if (!isSupabaseStorageUrl(url)) {
     return url
@@ -184,7 +252,10 @@ export function getOptimizedImageUrlCustom(
   url: string | undefined | null,
   options: ImageTransformOptions
 ): string {
-  if (!url) return getPlaceholderImage()
+  // Resolve against the backend origin first (handles localhost rewrites,
+  // relative /uploads/... paths, Supabase passthrough, etc.).
+  url = resolveImageUrl(url)
+
   if (!isSupabaseStorageUrl(url)) return url
   if (isSupabaseRenderUrl(url)) return url
 

@@ -168,11 +168,35 @@ export function resolveStoragePath(namespace: StorageNamespace, relativePath: st
 }
 
 /**
+ * Detect whether a configured public base URL is a localhost origin.
+ * Localhost URLs must never be emitted for public assets: a visitor's
+ * browser resolves localhost to the visitor's own machine, not the
+ * production server. Returns true for localhost, 127.0.0.1, and 0.0.0.0.
+ */
+function isLocalhostUrl(baseUrl: string): boolean {
+  try {
+    const url = new URL(baseUrl)
+    return (
+      url.hostname === 'localhost' ||
+      url.hostname === '127.0.0.1' ||
+      url.hostname === '0.0.0.0'
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
  * Build the public URL for a file in a PUBLIC namespace. The origin, the URL
  * prefix and the namespace all come from configuration — nothing is hardcoded.
  *
  * Each path segment is percent-encoded so spaces and non-ASCII characters in an
  * uploaded filename survive the round-trip, while the separators stay intact.
+ *
+ * When the configured public base URL is a localhost origin, a root-relative
+ * URL is returned instead. Root-relative URLs resolve correctly on any origin
+ * (local development, staging, production) and never point a visitor's browser
+ * at their own machine.
  */
 export function publicFileUrl(namespace: StorageNamespace, relativePath: string): string {
   if (isPrivateNamespace(namespace)) {
@@ -186,7 +210,12 @@ export function publicFileUrl(namespace: StorageNamespace, relativePath: string)
     .map((segment) => encodeURIComponent(segment))
     .join('/');
 
-  return `${storageConfig.publicBaseUrl}${storageConfig.publicPathPrefix}/${namespace}/${encoded}`;
+  const baseUrl = storageConfig.publicBaseUrl
+  if (baseUrl && isLocalhostUrl(baseUrl)) {
+    return `${storageConfig.publicPathPrefix}/${namespace}/${encoded}`
+  }
+
+  return `${storageConfig.publicBaseUrl}${storageConfig.publicPathPrefix}/${namespace}/${encoded}`
 }
 
 /**

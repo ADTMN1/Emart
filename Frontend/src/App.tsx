@@ -27,6 +27,7 @@ const SellerProducts = lazy(() => import('./pages/seller/SellerProducts'))
 const SellerOverview = lazy(() => import('./pages/seller/SellerOverview'))
 const SellerStore = lazy(() => import('./pages/seller/SellerStore'))
 const SellerProductForm = lazy(() => import('./pages/admin/ProductForm').then((module) => ({ default: module.AdminProductForm })))
+const SellerSupplierCatalog = lazy(() => import('./pages/seller/SellerSupplierCatalog'))
 const SellerInventory = lazy(() => import('./pages/seller/SellerInventory'))
 const SellerOrderRequests = lazy(() => import('./pages/seller/SellerOrderRequests'))
 const SellerConfirmedOrders = lazy(() => import('./pages/seller/SellerConfirmedOrders'))
@@ -119,6 +120,7 @@ function App() {
           <Route index element={<SellerOverview />} />
           <Route path="products" element={<SellerProducts />} />
           <Route path="products/new" element={<SellerProductForm scope="seller" />} />
+          <Route path="products/cj" element={<SellerSupplierCatalog />} />
           <Route path="products/:id/edit" element={<SellerProductForm scope="seller" />} />
           <Route path="products/inventory" element={<SellerInventory />} />
           <Route path="orders" element={<RedirectToSellerOrdersRequests />} />

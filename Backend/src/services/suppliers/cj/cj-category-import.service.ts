@@ -33,6 +33,9 @@ export interface CJCategoryImportResult {
 interface CJCategoryImportOptions {
   emartCategoryId: string;
   priceMarkupPercent?: number;
+  sellerId?: string;
+  sellerName?: string;
+  sellerType?: 'SHOP' | 'INDIVIDUAL';
 }
 
 export class CJCategoryImportService {
@@ -63,6 +66,9 @@ export class CJCategoryImportService {
           cjCategoryId,
           emartCategoryId: options.emartCategoryId,
           priceMarkupPercent: options.priceMarkupPercent,
+          sellerId: options.sellerId ?? null,
+          sellerName: options.sellerName ?? null,
+          sellerType: options.sellerType ?? null,
         } as unknown as Prisma.InputJsonValue,
       },
     });
@@ -197,17 +203,19 @@ export class CJCategoryImportService {
     };
 
     try {
-      const existing = await prisma.product.findUnique({
-        where: { externalProductId: cjProductId },
-        select: { id: true },
-      });
+      if (!options.sellerId) {
+        const existing = await prisma.product.findUnique({
+          where: { externalProductId: cjProductId },
+          select: { id: true },
+        });
 
-      if (existing) {
-        return {
-          ...base,
-          status: 'SKIPPED_DUPLICATE',
-          emartProductId: existing.id,
-        };
+        if (existing) {
+          return {
+            ...base,
+            status: 'SKIPPED_DUPLICATE',
+            emartProductId: existing.id,
+          };
+        }
       }
 
       const normalizedProduct = await cjMapperService.fetchNormalizedProduct(cjProductId);
@@ -215,6 +223,9 @@ export class CJCategoryImportService {
       const productData = await cjMapperService.mapToEMARTProduct(normalizedProduct, {
         categoryId: options.emartCategoryId,
         priceMarkupPercent: options.priceMarkupPercent,
+        sellerId: options.sellerId ?? null,
+        sellerName: options.sellerName,
+        sellerType: options.sellerType,
       });
 
       const product = await productService.createProduct(productData);
@@ -272,6 +283,9 @@ export class CJCategoryImportService {
     const savedOptions = (run.sourceRows ?? null) as {
       emartCategoryId?: string;
       priceMarkupPercent?: number;
+      sellerId?: string;
+      sellerName?: string;
+      sellerType?: 'SHOP' | 'INDIVIDUAL';
     } | null;
 
     if (!savedOptions?.emartCategoryId) {
@@ -283,6 +297,9 @@ export class CJCategoryImportService {
     const importOptions: CJCategoryImportOptions = {
       emartCategoryId: savedOptions.emartCategoryId,
       priceMarkupPercent: savedOptions.priceMarkupPercent,
+      sellerId: savedOptions.sellerId,
+      sellerName: savedOptions.sellerName,
+      sellerType: savedOptions.sellerType,
     };
 
     const failedProducts = (run.rowResults as unknown as CJCategoryImportRow[])

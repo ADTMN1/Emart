@@ -36,10 +36,23 @@ test('a logo keeps the logo/<userId>/ layout and returns a configured public URL
   const media = await service.uploadShopMedia('logo', USER_ID, PNG, 'My Logo.png', 'image/png');
 
   assert.match(media.path, new RegExp(`^logo/${USER_ID}/\\d+-my-logo\\.png$`));
-  assert.equal(
-    media.url,
-    `${storageConfig.publicBaseUrl}${storageConfig.publicPathPrefix}/shop-media/${media.path}`,
-  );
+
+  // Localhost base URLs must never be emitted: publicFileUrl returns a
+  // root-relative URL instead so visitors' browsers don't hit their own
+  // machine. Non-localhost base URLs are emitted as absolute URLs.
+  const expectedPrefix = `${storageConfig.publicPathPrefix}/shop-media/${media.path}`;
+  if (
+    storageConfig.publicBaseUrl &&
+    /^https?:\/\/localhost(?::\d+)?(?:$|\/)/i.test(storageConfig.publicBaseUrl)
+  ) {
+    assert.equal(media.url, expectedPrefix);
+    assert.ok(!media.url.startsWith('http://localhost'));
+  } else {
+    assert.equal(
+      media.url,
+      `${storageConfig.publicBaseUrl}${expectedPrefix}`,
+    );
+  }
   assert.ok(fs.readFileSync(mediaFile(media.path)).equals(PNG));
 });
 

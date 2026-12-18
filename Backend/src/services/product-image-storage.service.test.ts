@@ -101,10 +101,23 @@ test('upload stores the file, records a relative path and a configured public UR
   const result = await service.uploadProductImage(PRODUCT_ID, JPEG, 'Front View.JPG', 'image/jpeg');
 
   assert.match(result.path, /^product-1\/\d+-front-view\.jpg$/, 'path must be relative and product-scoped');
-  assert.equal(
-    result.url,
-    `${storageConfig.publicBaseUrl}${storageConfig.publicPathPrefix}/products/${result.path}`,
-  );
+
+  // Localhost base URLs must never be emitted: publicFileUrl returns a
+  // root-relative URL instead. Non-localhost base URLs are emitted as
+  // absolute URLs.
+  const expectedProductPrefix = `${storageConfig.publicPathPrefix}/products/${result.path}`;
+  if (
+    storageConfig.publicBaseUrl &&
+    /^https?:\/\/localhost(?::\d+)?(?:$|\/)/i.test(storageConfig.publicBaseUrl)
+  ) {
+    assert.equal(result.url, expectedProductPrefix);
+    assert.ok(!result.url.startsWith('http://localhost'));
+  } else {
+    assert.equal(
+      result.url,
+      `${storageConfig.publicBaseUrl}${expectedProductPrefix}`,
+    );
+  }
   assert.ok(fs.existsSync(productFile(result.path)), 'the file must exist under the products namespace');
   assert.ok(fs.readFileSync(productFile(result.path)).equals(JPEG));
   // No absolute filesystem path may leak into the database row.
@@ -257,8 +270,17 @@ test('reorder rejects images from other products and applies valid orders atomic
 });
 
 test('getPublicProductImageUrl derives the same configured URL as an upload', async () => {
-  assert.equal(
-    service.getPublicProductImageUrl('product-1/1-a.jpg'),
-    `${storageConfig.publicBaseUrl}${storageConfig.publicPathPrefix}/products/product-1/1-a.jpg`,
-  );
+  const expectedPublicPrefix = `${storageConfig.publicPathPrefix}/products/product-1/1-a.jpg`;
+  if (
+    storageConfig.publicBaseUrl &&
+    /^https?:\/\/localhost(?::\d+)?(?:$|\/)/i.test(storageConfig.publicBaseUrl)
+  ) {
+    assert.equal(service.getPublicProductImageUrl('product-1/1-a.jpg'), expectedPublicPrefix);
+    assert.ok(!service.getPublicProductImageUrl('product-1/1-a.jpg').startsWith('http://localhost'));
+  } else {
+    assert.equal(
+      service.getPublicProductImageUrl('product-1/1-a.jpg'),
+      `${storageConfig.publicBaseUrl}${expectedPublicPrefix}`,
+    );
+  }
 });

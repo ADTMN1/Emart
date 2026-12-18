@@ -14,6 +14,7 @@ import sellerDocumentRoutes from './seller-document.routes';
 import notificationRoutes from './notification.routes';
 import supportMessageRoutes from './supportMessage.routes';
 import cjSupplierRoutes from './cj-supplier.routes';
+import sellerCjSupplierRoutes from './seller-cj-supplier.routes';
 import loanRoutes from './loan.routes';
 import adminLoanRoutes from './admin-loan.routes';
 
@@ -35,6 +36,7 @@ router.use('/seller-documents', sellerDocumentRoutes);
 router.use('/notifications', notificationRoutes);
 router.use('/support', supportMessageRoutes);
 router.use('/admin/suppliers/cj', cjSupplierRoutes);
+router.use('/seller/suppliers/cj', sellerCjSupplierRoutes);
 router.use('/loans', loanRoutes);
 router.use('/admin/loans', adminLoanRoutes);
 

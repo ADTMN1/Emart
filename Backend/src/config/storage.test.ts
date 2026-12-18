@@ -89,9 +89,18 @@ test('public URLs are built from configuration, not hardcoded', () => {
   const base = storageConfig.publicBaseUrl;
   const url = publicFileUrl(STORAGE_NAMESPACE.products, 'p1/1712345-photo one.jpg');
 
-  assert.ok(url.startsWith(`${base}${storageConfig.publicPathPrefix}/products/`));
   // Path structure is preserved; only the filename is percent-encoded.
   assert.ok(url.endsWith('/products/p1/1712345-photo%20one.jpg'));
+
+  // Localhost origins are never emitted: visitors' browsers resolve
+  // localhost to their own machine, not the production server. In that
+  // case a root-relative URL is returned instead.
+  if (base && /^https?:\/\/localhost(?::\d+)?(?:$|\/)/i.test(base)) {
+    assert.ok(url.startsWith(`${storageConfig.publicPathPrefix}/products/`));
+    assert.ok(!url.startsWith('http://localhost'));
+  } else {
+    assert.ok(url.startsWith(`${base}${storageConfig.publicPathPrefix}/products/`));
+  }
 });
 
 test('a private namespace can never produce a public URL', () => {

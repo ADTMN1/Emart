@@ -209,7 +209,7 @@ export const SellerOverview: React.FC = () => {
                 Add Product
               </span>
             </Link>
-            <Link to="/">
+            <Link to="/marketplace">
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/40 bg-white/10 px-4 py-2 text-sm font-semibold text-white backdrop-blur transition-colors hover:bg-white/20">
                 <ExternalLink className="h-4 w-4" />
                 Back to Marketplace

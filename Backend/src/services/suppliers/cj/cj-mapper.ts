@@ -34,6 +34,10 @@ interface CJProductDetail {
 interface ImportOptions {
   categoryId?: string;
   priceMarkupPercent?: number;
+  sellerId?: string | null;
+  sellerName?: string;
+  sellerType?: 'SHOP' | 'INDIVIDUAL';
+  skuSuffix?: string;
 }
 
 class CJMapperService {
@@ -128,7 +132,7 @@ class CJMapperService {
     };
 
     // Generate SKU from CJ product ID
-    const sku = `CJ-${cjProduct.id}`;
+    const sku = `CJ-${cjProduct.id}${options.sellerId ? `-${options.sellerId.slice(0, 8).toUpperCase()}` : ''}${options.skuSuffix ? `-${options.skuSuffix}` : ''}`;
 
     return {
       sku: sku.toUpperCase(),
@@ -137,8 +141,8 @@ class CJMapperService {
       price: sellingPrice,
       estimatedPriceUsd: estimatedPriceUsd,
       condition: 'NEW' as const,
-      seller: 'CJdropshipping',
-      sellerType: 'SHOP' as const,
+      seller: options.sellerName || 'CJdropshipping',
+      sellerType: options.sellerType || 'SHOP' as const,
       source: 'CJdropshipping',
       domesticShipping: 0, // CJ ships from their warehouse
       internationalShippingUsd: 0, // Will be calculated at checkout
@@ -150,10 +154,10 @@ class CJMapperService {
       isNew: true,
       isBestSeller: false,
       sourceType: 'CJ' as const,
-      externalProductId: cjProduct.id,
+      externalProductId: options.sellerId ? undefined : cjProduct.id,
       supplierId: 'cjdropshipping',
       supplierData: supplierData,
-      sellerId: null, // CJ products are catalog products, not seller-owned
+      sellerId: options.sellerId ?? null,
     };
   }
 
@@ -248,13 +252,17 @@ class CJMapperService {
   }
 
   async importProduct(cjProductId: string, options: ImportOptions = {}): Promise<any> {
-    // Check if already imported
-    const existing = await prisma.product.findUnique({
-      where: { externalProductId: cjProductId },
-    });
+    // Admin catalog imports are unique by CJ id. Seller imports are owned
+    // copies and use seller-scoped SKUs, so multiple sellers may import the
+    // same CJ product into their own storefronts.
+    if (!options.sellerId) {
+      const existing = await prisma.product.findUnique({
+        where: { externalProductId: cjProductId },
+      });
 
-    if (existing) {
-      throw new ConflictError(`Product already imported (Marcari23 ID: ${existing.id})`);
+      if (existing) {
+        throw new ConflictError(`Product already imported (Marcari23 ID: ${existing.id})`);
+      }
     }
 
     const normalizedProduct = await this.fetchNormalizedProduct(cjProductId);
