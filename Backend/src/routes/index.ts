@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import authRoutes from './auth.routes';
 import productRoutes from './product.routes';
+import shopRoutes from './shop.routes';
 import categoryRoutes from './category.routes';
 import cartRoutes from './cart.routes';
 import orderRoutes from './order.routes';
@@ -23,6 +24,7 @@ const router = Router();
 // API routes
 router.use('/auth', authRoutes);
 router.use('/products', productRoutes);
+router.use('/shops', shopRoutes);
 router.use('/categories', categoryRoutes);
 router.use('/cart', cartRoutes);
 router.use('/orders', orderRoutes);

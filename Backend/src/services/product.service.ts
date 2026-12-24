@@ -7,6 +7,53 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 
 const SKU_CONFLICT_CODE = 'P2002';
 
+export const storefrontProductSelect = {
+  id: true,
+  sku: true,
+  name: true,
+  price: true,
+  estimatedPriceUsd: true,
+  condition: true,
+  isAvailable: true,
+  seller: true,
+  sellerType: true,
+  source: true,
+  domesticShipping: true,
+  internationalShippingUsd: true,
+  serviceFee: true,
+  tags: true,
+  isNew: true,
+  isBestSeller: true,
+  rating: true,
+  reviewCount: true,
+  ratingAgg: true,
+  ratingCount: true,
+  categoryId: true,
+  createdAt: true,
+  category: {
+    select: {
+      id: true,
+      name: true,
+    },
+  },
+  sellerProfile: {
+    select: {
+      id: true,
+      storeName: true,
+      logoUrl: true,
+    },
+  },
+  productImages: {
+    where: { isPrimary: true },
+    take: 1,
+    select: {
+      id: true,
+      url: true,
+      isPrimary: true,
+    },
+  },
+} as const;
+
 export class ProductService {
   /**
    * Normalize a submitted SKU: trim + uppercase. Returns undefined when empty.
@@ -242,48 +289,6 @@ export class ProductService {
       where.tags = { hasSome: filters.tags };
     }
 
-    // Shared row shape for storefront product list queries.
-    const productSelect = {
-      id: true,
-      sku: true,
-      name: true,
-      price: true,
-      estimatedPriceUsd: true,
-      condition: true,
-      isAvailable: true,
-      seller: true,
-      sellerType: true,
-      source: true,
-      domesticShipping: true,
-      internationalShippingUsd: true,
-      serviceFee: true,
-      tags: true,
-      isNew: true,
-      isBestSeller: true,
-      rating: true,
-      reviewCount: true,
-      // Real user-rating aggregates (maintained by the rating API on write).
-      ratingAgg: true,
-      ratingCount: true,
-      categoryId: true,
-      createdAt: true,
-      category: {
-        select: {
-          id: true,
-          name: true,
-        },
-      },
-      productImages: {
-        where: { isPrimary: true },
-        take: 1,
-        select: {
-          id: true,
-          url: true,
-          isPrimary: true,
-        },
-      },
-    } as const;
-
     // Default storefront browse (opt-in via ?mix=categories): interleave
     // products across ALL categories round-robin (deterministic name order,
     // newest-first within each category) so one recent import cannot fill the
@@ -338,7 +343,7 @@ export class ProductService {
           pageIds.length > 0
             ? await prisma.product.findMany({
                 where: { id: { in: pageIds } },
-                select: productSelect,
+                select: storefrontProductSelect,
               })
             : [];
 
@@ -362,7 +367,7 @@ export class ProductService {
     const [products, total] = await Promise.all([
       prisma.product.findMany({
         where,
-        select: productSelect,
+        select: storefrontProductSelect,
         skip,
         take: limit,
         orderBy: {
@@ -414,6 +419,13 @@ export class ProductService {
             name: true,
             icon: true,
             color: true,
+          },
+        },
+        sellerProfile: {
+          select: {
+            id: true,
+            storeName: true,
+            logoUrl: true,
           },
         },
         productImages: {

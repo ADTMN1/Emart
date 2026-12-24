@@ -1,6 +1,6 @@
 import * as React from 'react';
-import { useOutletContext } from 'react-router-dom';
-import { Store as StoreIcon } from 'lucide-react';
+import { Link, useOutletContext } from 'react-router-dom';
+import { Copy, Store as StoreIcon } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -15,6 +15,7 @@ interface SellerProfileState {
   storeDescription: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'SUSPENDED';
   suspendedAt: string | null;
+  logoUrl?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -33,6 +34,16 @@ interface SellerOutlet {
 export default function SellerStore() {
   const { profile, refreshProfile } = useOutletContext<SellerOutlet>();
   const { toast } = useToast();
+  const shopUrl = `${window.location.origin}/shop/${profile.id}`;
+
+  const handleCopyShopLink = async () => {
+    try {
+      await navigator.clipboard.writeText(shopUrl);
+      toast({ variant: 'success', title: 'Shop link copied', description: shopUrl });
+    } catch {
+      toast({ variant: 'error', title: 'Copy failed', description: shopUrl });
+    }
+  };
 
   const [storeName, setStoreName] = React.useState(profile.storeName);
   const [storeDescription, setStoreDescription] = React.useState(profile.storeDescription);
@@ -84,6 +95,59 @@ export default function SellerStore() {
         description="The store identity customers see on your products and store page."
         action={statusBadge}
       />
+
+      <Card>
+        <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center lg:p-6">
+          <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-muted/40">
+            {profile.logoUrl ? (
+              <img
+                src={profile.logoUrl}
+                alt={`${profile.storeName || 'Your Store'} logo`}
+                className="h-full w-full object-contain"
+              />
+            ) : (
+              <StoreIcon className="h-7 w-7 text-muted-foreground" />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-foreground">Shop logo</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Shown in Seller Center, on your product listings and on product detail pages.
+            </p>
+          </div>
+          <Link
+            to="/seller/shop/logo"
+            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-border px-3 py-2 text-xs font-semibold text-foreground transition hover:bg-muted/40"
+          >
+            {profile.logoUrl ? 'Change logo' : 'Upload logo'}
+          </Link>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center lg:p-6">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-foreground">Your public shop link</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Send this link to customers — it opens only your shop and your products.
+            </p>
+            <p className="mt-2 truncate rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-foreground">
+              {shopUrl}
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-2">
+            <Button type="button" variant="outline" size="sm" leftIcon={<Copy className="h-4 w-4" />} onClick={handleCopyShopLink}>
+              Copy link
+            </Button>
+            <Link
+              to={`/shop/${profile.id}`}
+              className="inline-flex h-9 items-center justify-center rounded-lg border border-border px-3 text-xs font-semibold text-foreground transition hover:bg-muted/40"
+            >
+              Preview
+            </Link>
+          </div>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardContent className="p-5 lg:p-6">
@@ -144,7 +208,7 @@ export default function SellerStore() {
 
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <StoreIcon className="h-3.5 w-3.5" />
-        Upload your logo and banner from the Shop menu — Shop → Logo / Shop → Banner.
+        Upload your logo and banner from the Shop menu — Shop → Logo / Shop → Banner. Your logo appears on product listings and detail pages.
       </p>
     </div>
   );

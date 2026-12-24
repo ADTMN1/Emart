@@ -44,6 +44,7 @@ const navItems: NavItem[] = [
   { name: 'Customers', path: '/admin/customers', icon: Users },
   { name: 'Support', path: '/admin/support', icon: Headphones },
   { name: 'Seller Applications', path: '/admin/sellers', icon: Store },
+  { name: 'Seller Accounts', path: '/admin/seller-accounts', icon: WalletCards },
   { name: 'Loan Requests', path: '/admin/loans', icon: CreditCard },
   { name: 'Supplier Catalog', path: '/admin/suppliers/cj', icon: Truck },
   { name: 'Wallets', path: '/admin/wallets', icon: WalletCards },

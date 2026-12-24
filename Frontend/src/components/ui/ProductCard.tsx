@@ -41,6 +41,11 @@ interface ProductWithImages {
   condition: string
   seller: string
   sellerType: string
+  sellerProfile?: {
+    id: string
+    storeName: string
+    logoUrl: string | null
+  } | null
   source: string
   domesticShipping: number
   internationalShippingUsd: number
@@ -482,12 +487,24 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         )}
 
         <div className="min-h-[16px] flex items-center gap-1.5 text-xs text-muted-foreground">
-          {normalizeSellerType(product.sellerType) === 'Shop' ? (
+          {product.sellerProfile?.logoUrl ? (
+            <img
+              src={product.sellerProfile.logoUrl}
+              alt=""
+              className="h-4 w-4 shrink-0 rounded object-contain"
+            />
+          ) : normalizeSellerType(product.sellerType) === 'Shop' ? (
             <Store className="h-3 w-3 shrink-0" />
           ) : (
             <User className="h-3 w-3 shrink-0" />
           )}
-          <span className="truncate">{product.seller}</span>
+          {product.sellerProfile ? (
+            <Link to={`/shop/${product.sellerProfile.id}`} className="truncate hover:underline">
+              {product.sellerProfile.storeName || product.seller}
+            </Link>
+          ) : (
+            <span className="truncate">{product.seller}</span>
+          )}
         </div>
 
         {/* Short description snippet (list rows only, hidden on small phones) */}

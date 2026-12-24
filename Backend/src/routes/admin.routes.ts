@@ -4,6 +4,7 @@ import shipmentController from '../controllers/shipment.controller';
 import paymentController from '../controllers/admin-payment.controller';
 import reportController from '../controllers/report.controller';
 import adminSellerController from '../controllers/admin-seller.controller';
+import adminWalletController from '../controllers/admin-wallet.controller';
 import messageController from '../controllers/message.controller';
 import {
   listSellerApplicationsValidation,
@@ -12,6 +13,10 @@ import {
   rejectSellerApplicationValidation,
   sellerStatusActionValidation,
 } from '../middleware/validations/seller.validation';
+import {
+  sellerWalletParamValidation,
+  adjustSellerBalanceValidation,
+} from '../middleware/validations/admin-wallet.validation';
 import {
   salesOverviewValidation,
   salesTrendValidation,
@@ -181,6 +186,20 @@ router.post(
   '/sellers/:sellerId/activate',
   sellerStatusActionValidation,
   adminSellerController.activateSeller.bind(adminSellerController)
+);
+router.get(
+  '/sellers/wallets',
+  adminWalletController.listSellerWallets.bind(adminWalletController)
+);
+router.get(
+  '/sellers/:sellerId/wallet',
+  sellerWalletParamValidation,
+  adminWalletController.getSellerWallet.bind(adminWalletController)
+);
+router.post(
+  '/sellers/:sellerId/wallet/adjust',
+  adjustSellerBalanceValidation,
+  adminWalletController.adjustSellerBalance.bind(adminWalletController)
 );
 // Admin ↔ Seller messaging (Phase 7). One conversation exists per
 // order+seller; admins are authorized by the router-level gate above and the

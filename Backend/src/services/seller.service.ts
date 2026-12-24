@@ -938,6 +938,14 @@ export class SellerService {
         },
         update: { status: 'APPROVED', suspendedAt: null },
       }),
+      // Every approved seller gets a wallet account (idempotent on
+      // resubmission/re-approval), so payouts and admin balance adjustments
+      // always have an existing ledger to write to.
+      this.prisma.wallet.upsert({
+        where: { userId: application.userId },
+        create: { userId: application.userId, balance: 0, currency: 'USD' },
+        update: {},
+      }),
       // ROLE SEPARATION — approval is the only event that promotes a buyer to
       // a seller-only account. It lives in the same transaction as the profile
       // so the role and the seller identity can never disagree. A PENDING or

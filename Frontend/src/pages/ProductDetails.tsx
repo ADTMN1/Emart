@@ -57,6 +57,11 @@ interface Product {
   source: string
   seller: string
   sellerType: string
+  sellerProfile?: {
+    id: string
+    storeName: string
+    logoUrl: string | null
+  } | null
   rating?: number
   reviewCount?: number
   isNew: boolean
@@ -509,8 +514,14 @@ const ProductDetails: React.FC = () => {
 
             {/* Seller Info */}
             <div className="flex items-center gap-3 p-3.5 rounded-xl bg-muted/50 border border-border/60">
-              <div className="h-11 w-11 rounded-xl bg-primary-50 text-primary flex items-center justify-center shrink-0">
-                {normalizeSellerType(product.sellerType) === 'Shop' ? (
+              <div className="h-11 w-11 rounded-xl bg-primary-50 text-primary flex items-center justify-center overflow-hidden shrink-0">
+                {product.sellerProfile?.logoUrl ? (
+                  <img
+                    src={product.sellerProfile.logoUrl}
+                    alt={`${product.sellerProfile.storeName || 'Shop'} logo`}
+                    className="h-full w-full object-contain"
+                  />
+                ) : normalizeSellerType(product.sellerType) === 'Shop' ? (
                   <Store className="h-5 w-5" />
                 ) : (
                   <User className="h-5 w-5" />
@@ -518,7 +529,13 @@ const ProductDetails: React.FC = () => {
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="font-bold text-sm truncate">{product.seller}</span>
+                  {product.sellerProfile ? (
+                    <Link to={`/shop/${product.sellerProfile.id}`} className="font-bold text-sm truncate hover:underline">
+                      {product.sellerProfile.storeName || product.seller}
+                    </Link>
+                  ) : (
+                    <span className="font-bold text-sm truncate">{product.seller}</span>
+                  )}
                   <span className="text-[10px] uppercase tracking-wide font-bold text-muted-foreground px-1.5 py-0.5 rounded bg-muted">
                     {normalizeSellerType(product.sellerType)}
                   </span>

@@ -56,12 +56,14 @@ const AdminSettings = lazy(() => import('./pages/admin/Settings').then((module) 
 const AdminWallets = lazy(() => import('./pages/admin/Wallets').then((module) => ({ default: module.AdminWallets })))
 const AdminDeposits = lazy(() => import('./pages/admin/Deposits').then((module) => ({ default: module.AdminDeposits })))
 const AdminSellerApplications = lazy(() => import('./pages/admin/SellerApplications').then((module) => ({ default: module.AdminSellerApplications })))
+const AdminSellerAccounts = lazy(() => import('./pages/admin/SellerAccounts').then((module) => ({ default: module.AdminSellerAccounts })))
 const AdminOrderMessages = lazy(() => import('./pages/admin/OrderMessages').then((module) => ({ default: module.AdminOrderMessages })))
 const AdminNotifications = lazy(() => import('./pages/admin/Notifications').then((module) => ({ default: module.AdminNotifications })))
 const AdminSupport = lazy(() => import('./pages/admin/Support').then((module) => ({ default: module.AdminSupport })))
 const AdminLoanRequests = lazy(() => import('./pages/admin/LoanRequests').then((module) => ({ default: module.AdminLoanRequests })))
 const SupplierCatalog = lazy(() => import('./pages/admin/SupplierCatalog').then((module) => ({ default: module.SupplierCatalog })))
 const SellerMessages = lazy(() => import('./pages/seller/SellerMessages').then((module) => ({ default: module.SellerMessages })))
+const ShopPage = lazy(() => import('./pages/ShopPage'))
 const SellerMessageThread = lazy(() => import('./pages/seller/SellerMessageThread').then((module) => ({ default: module.SellerMessageThread })))
 const SellerNotifications = lazy(() => import('./pages/seller/SellerNotifications').then((module) => ({ default: module.SellerNotifications })))
 
@@ -77,6 +79,7 @@ function App() {
           <Route path="marketplace" element={<Marketplace />} />
           <Route path="categories" element={<Categories />} />
           <Route path="product/:id" element={<ProductDetails />} />
+          <Route path="shop/:sellerId" element={<ShopPage />} />
           <Route path="cart" element={<BuyerRoute><Cart /></BuyerRoute>} />
           <Route path="checkout" element={<BuyerRoute><Checkout /></BuyerRoute>} />
           <Route path="login" element={<Login />} />
@@ -154,6 +157,7 @@ function App() {
               <Route path="notifications" element={<AdminNotifications />} />
           <Route path="reports" element={<AdminReports />} />
           <Route path="sellers" element={<AdminSellerApplications />} />
+          <Route path="seller-accounts" element={<AdminSellerAccounts />} />
           <Route path="loans" element={<AdminLoanRequests />} />
           <Route path="warehouse" element={<AdminWarehouse />} />
           <Route path="shipping" element={<AdminShipping />} />

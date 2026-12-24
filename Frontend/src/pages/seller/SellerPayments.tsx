@@ -17,6 +17,8 @@ interface WalletTransaction {
   type: string;
   status: string;
   amount: number;
+  balanceBefore?: number;
+  balanceAfter?: number;
   currency?: string;
   description?: string | null;
   title?: string | null;
@@ -362,7 +364,9 @@ export const SellerPayments: React.FC = () => {
           ) : (
             <div className="divide-y divide-border/60">
               {transactions.slice(0, 30).map((tx) => {
-                const incoming = tx.amount > 0;
+                const incoming = tx.balanceBefore != null && tx.balanceAfter != null
+                  ? tx.balanceAfter >= tx.balanceBefore
+                  : tx.type === 'DEPOSIT' || tx.type === 'REFUND' || tx.type === 'BONUS';
                 return (
                   <div key={tx.id} className="flex items-center justify-between gap-3 py-3">
                     <div className="flex min-w-0 items-center gap-3">

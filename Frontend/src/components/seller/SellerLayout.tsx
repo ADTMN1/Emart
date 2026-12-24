@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Link, NavLink, Outlet, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
+import { useToast } from '@/components/ui/Toast';
 import { getSellerStatus, sellerStatusIsCached } from '@/lib/api';
 import {
   AlertCircle,
@@ -11,6 +12,7 @@ import {
   ChevronRight,
   ClipboardList,
   Clock,
+  Copy,
   CreditCard,
   ExternalLink,
   FolderCog,
@@ -175,6 +177,7 @@ export const SellerCenterLayout: React.FC = () => {
   const { user, isLoading, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const { toast } = useToast();
 
   const [sellerApp, setSellerApp] = React.useState<SellerAppState | null>(null);
   const [sellerProfile, setSellerProfile] = React.useState<SellerProfileState | null>(null);
@@ -450,19 +453,52 @@ export const SellerCenterLayout: React.FC = () => {
         {/* Shop identity */}
         <div className={cn('border-b border-border px-4 py-4', sidebarCollapsed && 'lg:flex lg:justify-center lg:px-0')}>
           <div className={cn('flex items-center gap-3', sidebarCollapsed && 'lg:flex-col lg:gap-1.5')}>
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-destructive/10">
-              <Store className="h-5 w-5 text-destructive" />
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-destructive/10">
+              {profile.logoUrl ? (
+                <img
+                  src={profile.logoUrl}
+                  alt={profile.storeName || 'Your Store'}
+                  className="h-full w-full object-contain"
+                />
+              ) : (
+                <Store className="h-5 w-5 text-destructive" />
+              )}
             </div>
-            {!sidebarCollapsed && (
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-foreground">{profile.storeName || 'Your Store'}</p>
-                <div className="mt-0.5">
-                  <Badge variant={suspended ? 'destructive' : 'success'} size="xs">
-                    {suspended ? 'Suspended' : 'Active'}
-                  </Badge>
+              {!sidebarCollapsed && (
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-foreground">{profile.storeName || 'Your Store'}</p>
+                  <div className="mt-0.5 flex items-center gap-1.5">
+                    <Badge variant={suspended ? 'destructive' : 'success'} size="xs">
+                      {suspended ? 'Suspended' : 'Active'}
+                    </Badge>
+                    <button
+                      type="button"
+                      title="Copy your public shop link"
+                      aria-label="Copy your public shop link"
+                      className="rounded p-1 text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                      onClick={async () => {
+                        const url = `${window.location.origin}/shop/${profile.id}`;
+                        try {
+                          await navigator.clipboard.writeText(url);
+                          toast({ variant: 'success', title: 'Shop link copied', description: url });
+                        } catch {
+                          toast({ variant: 'error', title: 'Copy failed', description: url });
+                        }
+                      }}
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
+                    <Link
+                      to={`/shop/${profile.id}`}
+                      title="View your public shop"
+                      aria-label="View your public shop"
+                      className="rounded p-1 text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </Link>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
           </div>
         </div>
 

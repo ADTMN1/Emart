@@ -41,6 +41,7 @@ function makeApp(emailBehavior?: { fail?: boolean; throw?: boolean }) {
   const applications: any[] = [];
   const acceptances: any[] = [];
   const profiles: any[] = [];
+  const wallets: any[] = [];
   const users: any[] = [];
   let nextId = 1;
 
@@ -103,6 +104,15 @@ function makeApp(emailBehavior?: { fail?: boolean; throw?: boolean }) {
         }
         const row = { id: `profile-${nextId++}`, ...create };
         profiles.push(row);
+        return cloneSelect(row);
+      },
+    },
+    wallet: {
+      upsert: async ({ where, create }: any) => {
+        const existing = byUserId(wallets, where.userId);
+        if (existing) return cloneSelect(existing);
+        const row = { id: `wallet-${nextId++}`, ...create };
+        wallets.push(row);
         return cloneSelect(row);
       },
     },
@@ -177,6 +187,7 @@ function makeApp(emailBehavior?: { fail?: boolean; throw?: boolean }) {
     _applications: applications,
     _acceptances: acceptances,
     _profiles: profiles,
+    _wallets: wallets,
     _users: users,
   };
 }
