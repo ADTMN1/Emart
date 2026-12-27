@@ -4,6 +4,7 @@ import { OrderFilters, PaginationParams } from '../types';
 import { Prisma } from '@prisma/client';
 import emailService from './email.service';
 import config from '../config/env';
+import { NotificationType, OrderRequestStatus } from './notification.service';
 import profitTierService from './profit-tier.service';
 
 /**
@@ -803,6 +804,30 @@ export class OrderService {
     });
 
     const profileById = new Map(sellerProfiles.map((p) => [p.id, p]));
+
+    // ---- Create ORDER_REQUEST notifications for each seller ----
+    // This makes the order appear in the seller's "Order Requests" page
+    // so they can accept or decline it.
+    for (const [sellerId] of sellerGroups) {
+      const profile = profileById.get(sellerId);
+      if (!profile?.userId) continue;
+
+      try {
+        await prisma.notification.create({
+          data: {
+            userId: profile.userId,
+            type: NotificationType.ORDER_REQUEST,
+            title: 'New Order Request',
+            body: `Order ${order.orderNumber} has been sent to you for fulfillment.`,
+            orderId: order.id,
+            requestStatus: OrderRequestStatus.PENDING,
+          },
+        });
+      } catch (err) {
+        // Notification creation failure must not affect order creation.
+        console.error('[OrderService] Seller order request notification failed:', err instanceof Error ? err.message : String(err));
+      }
+    }
 
     // ---- Send seller notification emails ----
     for (const [sellerId, group] of sellerGroups) {
