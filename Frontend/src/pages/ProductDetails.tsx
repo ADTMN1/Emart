@@ -381,9 +381,9 @@ const ProductDetails: React.FC = () => {
       </div>
 
       <div className="container-page py-6 lg:py-10">
-        <div className="grid lg:grid-cols-5 gap-8 lg:gap-10">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 sm:gap-6 lg:gap-8">
           {/* Images */}
-          <div className="lg:col-span-2 space-y-3">
+          <div className="space-y-3">
             <div
               className={cn(
                 'relative rounded-2xl overflow-hidden bg-muted border border-border max-h-[45vh] lg:max-h-none',
@@ -491,7 +491,7 @@ const ProductDetails: React.FC = () => {
           </div>
 
           {/* Product Info */}
-          <div className="lg:col-span-3 space-y-6">
+          <div className="space-y-6">
             <div>
               <div className="flex items-center gap-2 mb-2 flex-wrap">
                 <Badge variant="outline" size="sm">
@@ -641,8 +641,8 @@ const ProductDetails: React.FC = () => {
 
             {/* Quantity & Actions */}
             <div className="space-y-4">
-              <div className="flex items-center gap-4">
-                <span className="text-sm font-semibold text-foreground w-20">Quantity</span>
+              <div className="flex items-center gap-2 sm:gap-4">
+                <span className="text-sm font-semibold text-foreground w-16 sm:w-20 shrink-0">Quantity</span>
                 <div className="inline-flex items-center border border-border rounded-lg overflow-hidden">
                   <button
                     onClick={() => setQty((q) => Math.max(1, q - 1))}
@@ -725,8 +725,8 @@ const ProductDetails: React.FC = () => {
         </div>
 
         {/* Description */}
-        <section className="mt-16 grid lg:grid-cols-3 gap-8">
-          <div className="lg:col-span-2">
+        <section className="mt-16 grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-8">
+          <div className="space-y-6">
             <h2 className="font-display text-xl lg:text-2xl font-bold mb-4">About this item</h2>
             <div className="p-6 rounded-2xl bg-card border border-border">
               <p className="text-sm text-foreground/85 leading-relaxed" dangerouslySetInnerHTML={{ __html: product.description || '' }} />

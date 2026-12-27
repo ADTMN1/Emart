@@ -254,8 +254,8 @@ const Cart: React.FC = () => {
           </Button>
         </div>
 
-        <div className="grid lg:grid-cols-3 gap-6 lg:gap-8">
-          <div className="lg:col-span-2 space-y-4">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-8">
+          <div className="space-y-4 lg:col-span-2">
             {cartItems.map((item) => (
               <Card key={item.id}>
                 <CardContent className="p-4 lg:p-5 flex gap-4 lg:gap-5">
@@ -368,7 +368,7 @@ const Cart: React.FC = () => {
             </Card>
           </div>
 
-          <aside className="space-y-5 lg:sticky lg:top-24 self-start">
+          <aside className="space-y-5 lg:sticky lg:top-24 self-start lg:col-span-1">
             <Card>
               <CardContent className="p-5 lg:p-6 space-y-5">
                 <h3 className="font-display text-lg font-bold">{t('cart.orderSummary')}</h3>
