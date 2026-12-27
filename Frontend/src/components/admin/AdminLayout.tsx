@@ -80,7 +80,7 @@ export const AdminLayout: React.FC = () => {
   }
 
   if (!user) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" replace state={{ from: location }} />;
   }
 
   if (user.role !== 'ADMIN') {

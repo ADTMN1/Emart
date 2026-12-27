@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Link, Navigate, Outlet } from 'react-router-dom';
+import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { Store } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent } from '@/components/ui/Card';
@@ -67,9 +67,10 @@ const useBuyerAccessVerdict = (): 'blocked' | 'admin' | 'allow' | 'login' | unde
 
 /** Wraps a buyer page rendered as `children` (cart, checkout, wallet). */
 export const BuyerRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const location = useLocation();
   const verdict = useBuyerAccessVerdict();
 
-  if (verdict === 'login') return <Navigate to="/login" replace />;
+  if (verdict === 'login') return <Navigate to="/login" replace state={{ from: location }} />;
   if (verdict === 'blocked') return <SellerPurchaseBlocked />;
   if (verdict === 'admin') return <Navigate to="/admin" replace />;
   return <>{children}</>;
@@ -81,9 +82,10 @@ export const BuyerRoute: React.FC<{ children: React.ReactNode }> = ({ children }
  * render the nested <Outlet /> instead of children.
  */
 export const BuyerOutlet: React.FC = () => {
+  const location = useLocation();
   const verdict = useBuyerAccessVerdict();
 
-  if (verdict === 'login') return <Navigate to="/login" replace />;
+  if (verdict === 'login') return <Navigate to="/login" replace state={{ from: location }} />;
   if (verdict === 'blocked') return <SellerPurchaseBlocked />;
   if (verdict === 'admin') return <Navigate to="/admin" replace />;
   return <Outlet />;

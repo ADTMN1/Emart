@@ -327,6 +327,7 @@ export const Navbar: React.FC = () => {
                   <div className="hidden sm:flex items-center gap-2 pl-2 ml-1 border-l border-border">
                     <Link
                       to="/login"
+                      state={{ from: location }}
                       className="p-2.5 rounded-lg hover:bg-muted text-foreground"
                       aria-label="Account"
                     >
@@ -337,7 +338,8 @@ export const Navbar: React.FC = () => {
                   <div className="hidden sm:flex sm:flex-col items-start leading-none ml-1">
                     <Link
                       to="/login"
-                      className="text-xs font-semibold text-foreground hover:text-primary"
+                      state={{ from: location }}
+                      className="text-sm font-semibold text-foreground hover:text-primary transition-colors"
                     >
                       {t('navbar.signIn')}
                     </Link>
@@ -465,7 +467,7 @@ export const Navbar: React.FC = () => {
           ) : (
             <div className="gap-3 grid grid-cols-2">
               <Button variant="outline" asChild size="lg">
-                <Link to="/login">{t('navbar.signIn')}</Link>
+                <Link to="/login" state={{ from: location }}>{t('navbar.signIn')}</Link>
               </Button>
               <Button variant="primary" asChild size="lg">
                 <Link to="/register">{t('navbar.joinFree')}</Link>

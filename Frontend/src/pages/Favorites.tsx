@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { Heart, ArrowLeft, ShoppingBag, Package } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { ProductCard } from '@/components/ui/ProductCard'
@@ -11,6 +11,7 @@ import { favoritesApi } from '@/lib/api'
 import type { Product } from '@/lib/types'
 
 const Favorites: React.FC = () => {
+  const location = useLocation()
   const { t } = useLanguage()
   const { user, isAuthenticated } = useAuth()
   const { toggleFavorite, isFavorite, favoritesCount } = useFavorites()
@@ -55,7 +56,7 @@ const Favorites: React.FC = () => {
             </p>
             <div className="flex flex-col sm:flex-row gap-3 justify-center">
               <Button asChild variant="primary" size="lg">
-                <Link to="/login">{t('navbar.signIn')}</Link>
+                <Link to="/login" state={{ from: location }}>{t('navbar.signIn')}</Link>
               </Button>
               <Button asChild variant="outline" size="lg">
                 <Link to="/marketplace">
