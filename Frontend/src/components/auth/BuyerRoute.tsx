@@ -55,11 +55,11 @@ const SellerPurchaseBlocked: React.FC = () => (
  * `undefined` while auth is still hydrating, so a refresh on /cart never
  * bounces a CUSTOMER out of their cart.
  */
-const useBuyerAccessVerdict = (): 'blocked' | 'admin' | 'allow' | undefined => {
+const useBuyerAccessVerdict = (): 'blocked' | 'admin' | 'allow' | 'login' | undefined => {
   const { user, isLoading } = useAuth();
 
   if (isLoading) return undefined;
-  if (!user) return 'allow';
+  if (!user) return 'login';
   if (isSellerRole(user.role)) return 'blocked';
   if (user.role === 'ADMIN') return 'admin';
   return 'allow';
@@ -69,6 +69,7 @@ const useBuyerAccessVerdict = (): 'blocked' | 'admin' | 'allow' | undefined => {
 export const BuyerRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const verdict = useBuyerAccessVerdict();
 
+  if (verdict === 'login') return <Navigate to="/login" replace />;
   if (verdict === 'blocked') return <SellerPurchaseBlocked />;
   if (verdict === 'admin') return <Navigate to="/admin" replace />;
   return <>{children}</>;
@@ -82,6 +83,7 @@ export const BuyerRoute: React.FC<{ children: React.ReactNode }> = ({ children }
 export const BuyerOutlet: React.FC = () => {
   const verdict = useBuyerAccessVerdict();
 
+  if (verdict === 'login') return <Navigate to="/login" replace />;
   if (verdict === 'blocked') return <SellerPurchaseBlocked />;
   if (verdict === 'admin') return <Navigate to="/admin" replace />;
   return <Outlet />;

@@ -386,7 +386,7 @@ const ProductDetails: React.FC = () => {
           <div className="lg:col-span-2 space-y-3">
             <div
               className={cn(
-                'relative rounded-2xl overflow-hidden bg-muted border border-border',
+                'relative rounded-2xl overflow-hidden bg-muted border border-border max-h-[45vh] lg:max-h-none',
                 canZoom && 'lg:cursor-zoom-in'
               )}
               onMouseMove={handleZoomMove}
@@ -729,9 +729,7 @@ const ProductDetails: React.FC = () => {
           <div className="lg:col-span-2">
             <h2 className="font-display text-xl lg:text-2xl font-bold mb-4">About this item</h2>
             <div className="p-6 rounded-2xl bg-card border border-border">
-              <p className="text-sm text-foreground/85 leading-relaxed">
-                {product.description}
-              </p>
+              <p className="text-sm text-foreground/85 leading-relaxed" dangerouslySetInnerHTML={{ __html: product.description || '' }} />
               <ul className="mt-5 space-y-2.5">
                 {[
                   ['Condition', normalizeCondition(product.condition)],
