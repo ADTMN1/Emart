@@ -4,6 +4,7 @@ import { OrderFilters, PaginationParams } from '../types';
 import { Prisma } from '@prisma/client';
 import emailService from './email.service';
 import config from '../config/env';
+import profitTierService from './profit-tier.service';
 
 /**
  * Address projection shared by the billing and shipping relations of the
@@ -45,6 +46,8 @@ const ADMIN_ORDER_LIST_SELECT = {
 } as const;
 
 export class OrderService {
+  constructor(private readonly profitTiers = profitTierService) {}
+
   private generateOrderNumber(): string {
     const timestamp = Date.now().toString(36);
     const random = Math.random().toString(36).substring(2, 7);
@@ -191,11 +194,13 @@ export class OrderService {
    * The raw FK columns are never leaked into the response.
    */
   private async attachAddresses<
-    T extends { billingAddressId: string; shippingAddressId: string },
+    T extends { billingAddressId: string; shippingAddressId: string; total: number },
   >(order: T): Promise<
     Omit<T, 'billingAddressId' | 'shippingAddressId'> & {
       billingAddress: OrderAddress | null;
       shippingAddress: OrderAddress | null;
+      profit: number;
+      payableAmount: number;
     }
   > {
     const { billingAddressId, shippingAddressId, ...rest } = order;
@@ -228,6 +233,7 @@ export class OrderService {
       itemsCount: (order as any).items?.length ?? 0,
       billingAddress: project(billingAddressId),
       shippingAddress: project(shippingAddressId),
+      ...(await this.calculateProfit(order.total)),
     };
   }
 
@@ -479,6 +485,47 @@ export class OrderService {
       phone: address.phone,
       isDefault: false,
     };
+  }
+
+  /**
+   * Tiered marketplace profit applied to the order total.
+   *
+   * Tiers are resolved from the active `profit_tiers` table (admin-configurable),
+   * ordered by `minAmount` ascending, with the first matching tier winning
+   * (`minAmount <= total < maxAmount`, or `maxAmount` is null/open-ended).
+   * Falls back to built-in defaults when the table is empty/unavailable.
+   *
+   * Default tiers:
+   *   < 5,000   → 15%
+   *   5,000–10k → 20%
+   *   10k–20k   → 25%
+   *   20k+      → 30%
+   *
+   * Returns the profit amount and the resulting payable amount (total − profit),
+   * both rounded to the cent.
+   */
+  private async calculateProfit(total: number): Promise<{ profit: number; payableAmount: number }> {
+    const tiers = await this.profitTiers.resolveActiveTiers();
+
+    let rate: number | null = null;
+    for (const tier of tiers) {
+      const min = tier.minAmount;
+      const max = tier.maxAmount === null ? Infinity : tier.maxAmount;
+      if (total >= min && total < max) {
+        rate = tier.rate;
+        break;
+      }
+    }
+
+    // No tier matched (e.g. total below every tier's min): fall back to the
+    // last/lowest configured rate, then the absolute default of 15%.
+    if (rate === null) {
+      rate = tiers.length > 0 ? tiers[tiers.length - 1].rate : 0.15;
+    }
+
+    const profit = Math.round((total * rate + Number.EPSILON) * 100) / 100;
+    const payableAmount = Math.round((total - profit + Number.EPSILON) * 100) / 100;
+    return { profit, payableAmount };
   }
 
   async createOrder(userId: string, data: {

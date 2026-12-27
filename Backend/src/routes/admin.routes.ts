@@ -5,6 +5,7 @@ import paymentController from '../controllers/admin-payment.controller';
 import reportController from '../controllers/report.controller';
 import adminSellerController from '../controllers/admin-seller.controller';
 import adminWalletController from '../controllers/admin-wallet.controller';
+import profitTierController from '../controllers/profit-tier.controller';
 import messageController from '../controllers/message.controller';
 import {
   listSellerApplicationsValidation,
@@ -17,6 +18,11 @@ import {
   sellerWalletParamValidation,
   adjustSellerBalanceValidation,
 } from '../middleware/validations/admin-wallet.validation';
+import {
+  profitTierIdValidation,
+  createProfitTierValidation,
+  updateProfitTierValidation,
+} from '../middleware/validations/profit-tier.validation';
 import {
   salesOverviewValidation,
   salesTrendValidation,
@@ -240,5 +246,25 @@ router.put('/crypto-wallets/:id', adminController.updateCryptoWallet.bind(adminC
 router.delete('/crypto-wallets/:id', adminController.deleteCryptoWallet.bind(adminController));
 router.get('/deposits', adminController.getDepositSubmissions.bind(adminController));
 router.put('/deposits/:id/status', adminController.updateDepositSubmissionStatus.bind(adminController));
+
+// Profit tiers (marketplace profit rate configuration). ADMIN-only.
+router.get('/profit-tiers', profitTierController.listProfitTiers.bind(profitTierController));
+router.get('/profit-tiers/:id', profitTierIdValidation, profitTierController.getProfitTier.bind(profitTierController));
+router.post(
+  '/profit-tiers',
+  createProfitTierValidation,
+  profitTierController.createProfitTier.bind(profitTierController)
+);
+router.patch(
+  '/profit-tiers/:id',
+  profitTierIdValidation,
+  updateProfitTierValidation,
+  profitTierController.updateProfitTier.bind(profitTierController)
+);
+router.delete(
+  '/profit-tiers/:id',
+  profitTierIdValidation,
+  profitTierController.deleteProfitTier.bind(profitTierController)
+);
 
 export default router;

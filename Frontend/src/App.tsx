@@ -54,6 +54,7 @@ const AdminShipping = lazy(() => import('./pages/admin/Shipping').then((module) 
 const AdminCustomers = lazy(() => import('./pages/admin/Customers').then((module) => ({ default: module.AdminCustomers })))
 const AdminSettings = lazy(() => import('./pages/admin/Settings').then((module) => ({ default: module.AdminSettings })))
 const AdminWallets = lazy(() => import('./pages/admin/Wallets').then((module) => ({ default: module.AdminWallets })))
+const AdminProfitTiers = lazy(() => import('./pages/admin/ProfitTiers').then((module) => ({ default: module.AdminProfitTiers })))
 const AdminDeposits = lazy(() => import('./pages/admin/Deposits').then((module) => ({ default: module.AdminDeposits })))
 const AdminSellerApplications = lazy(() => import('./pages/admin/SellerApplications').then((module) => ({ default: module.AdminSellerApplications })))
 const AdminSellerAccounts = lazy(() => import('./pages/admin/SellerAccounts').then((module) => ({ default: module.AdminSellerAccounts })))
@@ -163,6 +164,7 @@ function App() {
           <Route path="shipping" element={<AdminShipping />} />
           <Route path="customers" element={<AdminCustomers />} />
           <Route path="wallets" element={<AdminWallets />} />
+          <Route path="profit-tiers" element={<AdminProfitTiers />} />
           <Route path="deposits" element={<AdminDeposits />} />
           <Route path="support" element={<AdminSupport />} />
           <Route path="suppliers/cj" element={<SupplierCatalog />} />

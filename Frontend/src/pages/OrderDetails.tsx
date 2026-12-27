@@ -58,6 +58,8 @@ interface OrderData {
   internationalShipping: number
   insurance: number
   total: number
+  profit: number
+  payableAmount: number
   trackingCode?: string
   shippingMethod?: string
   // Real payment status from the API (admin note is never included in customer responses).
@@ -490,6 +492,14 @@ const OrderDetails: React.FC = () => {
                 <div className="flex justify-between">
                   <span className="text-foreground/80 font-medium">Insurance</span>
                   <span className="font-semibold">{formatCurrency(order.insurance, 'USD')}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-foreground/80 font-medium">Profit</span>
+                  <span className="font-semibold">{formatCurrency(order.profit ?? 0, 'USD')}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-foreground/80 font-medium">Payable Amount</span>
+                  <span className="font-semibold">{formatCurrency(order.payableAmount ?? order.total, 'USD')}</span>
                 </div>
               </div>
 

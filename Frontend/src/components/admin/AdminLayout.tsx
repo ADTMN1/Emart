@@ -21,6 +21,7 @@ import {
   User,
   Headphones,
   CreditCard,
+  Percent,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { ContentLoader } from '@/components/ui/ContentLoader';
@@ -49,6 +50,7 @@ const navItems: NavItem[] = [
   { name: 'Supplier Catalog', path: '/admin/suppliers/cj', icon: Truck },
   { name: 'Wallets', path: '/admin/wallets', icon: WalletCards },
   { name: 'Deposits', path: '/admin/deposits', icon: ReceiptText },
+  { name: 'Profit Tiers', path: '/admin/profit-tiers', icon: Percent },
   { name: 'Settings', path: '/admin/settings', icon: Settings },
 ];
 
