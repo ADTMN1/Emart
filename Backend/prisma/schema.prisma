@@ -666,6 +666,20 @@ model LoanRequest {
   @@map("loan_requests")
 }
 
+model ProfitTier {
+  id        String   @id @default(uuid())
+  minAmount Float
+  maxAmount Float?
+  rate      Float
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive])
+  @@index([minAmount])
+  @@map("profit_tiers")
+}
+
 enum PaymentMethodType {
   CARD
   BANK_TRANSFER
