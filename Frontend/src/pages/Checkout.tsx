@@ -110,6 +110,42 @@ const Checkout: React.FC = () => {
   const [touchedFields, setTouchedFields] = React.useState<Record<string, boolean>>({})
   const [shippingSubmitted, setShippingSubmitted] = React.useState(false)
 
+  // Restore checkout state from sessionStorage on mount
+  React.useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem('checkout_state')
+      if (saved) {
+        const parsed = JSON.parse(saved)
+        if (parsed.step) setStep(parsed.step)
+        if (parsed.sameAddress !== undefined) setSameAddress(parsed.sameAddress)
+        if (parsed.shippingAddress) setShippingAddress(parsed.shippingAddress)
+        if (parsed.billingAddress) setBillingAddress(parsed.billingAddress)
+        if (parsed.paymentSubmitted !== undefined) setPaymentSubmitted(parsed.paymentSubmitted)
+        if (parsed.quantities) setQuantities(parsed.quantities)
+        if (parsed.paymentScreenshotPreview) setPaymentScreenshotPreview(parsed.paymentScreenshotPreview)
+      }
+    } catch {
+      // Ignore parse errors
+    }
+  }, [])
+
+  // Persist checkout state to sessionStorage on changes
+  React.useEffect(() => {
+    try {
+      sessionStorage.setItem('checkout_state', JSON.stringify({
+        step,
+        sameAddress,
+        shippingAddress,
+        billingAddress,
+        paymentSubmitted,
+        quantities,
+        paymentScreenshotPreview,
+      }))
+    } catch {
+      // Ignore storage errors
+    }
+  }, [step, sameAddress, shippingAddress, billingAddress, paymentSubmitted, quantities, paymentScreenshotPreview])
+
   // Buy Now state
   const [buyNowItem, setBuyNowItem] = React.useState<BuyNowItem | null>(null)
   const isBuyNow = React.useMemo(() => new URLSearchParams(window.location.search).get('buyNow') === 'true', [])
@@ -342,7 +378,7 @@ const subtotal = (isBuyNow && buyNowItem
           quantity: quantities[item.productId] || item.quantity || 1,
         }))
 
-    try {
+     try {
       setSubmittingOrder(true)
       invalidateCache.cart()
       const res = await api.post('/orders', {
@@ -356,6 +392,8 @@ const subtotal = (isBuyNow && buyNowItem
           billingAddress: toOrderAddress(billingAddress),
         } : {}),
       })
+      // Clear checkout state after successful order placement
+      sessionStorage.removeItem('checkout_state')
       invalidateCache.cart()
       setCreatedOrder(res)
       setSubmitted(true)
@@ -516,8 +554,8 @@ const subtotal = (isBuyNow && buyNowItem
             {/* Step 1: Shipping */}
             {step >= 1 && (
               <Card>
-                <CardContent className="p-6">
-                  <div className="flex items-center justify-between mb-5">
+                <CardContent className="p-4 sm:p-6">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-5">
                     <h2 className="font-display text-xl font-bold flex items-center gap-2">
                       <MapPin className="h-5 w-5 text-primary" />
                       Shipping Address
@@ -657,8 +695,8 @@ const subtotal = (isBuyNow && buyNowItem
             {/* Step 2: Payment */}
             {step >= 2 && (
               <Card>
-                <CardContent className="p-6">
-                  <div className="flex items-center justify-between mb-5">
+                <CardContent className="p-4 sm:p-6">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-5">
                     <h2 className="font-display text-xl font-bold flex items-center gap-2">
                       <CreditCard className="h-5 w-5 text-primary" />
                       Payment Method
@@ -683,7 +721,7 @@ const subtotal = (isBuyNow && buyNowItem
                           </div>
                           <div className="rounded-lg border border-border bg-background p-3"><div className="text-xs text-muted-foreground">Order total</div><div className="mt-1 font-bold">{formatCurrency(total)}</div><p className="mt-1 text-xs text-muted-foreground">Send {cryptoConfig.currency} only on the {cryptoConfig.network} network.</p></div>
                           <div className="space-y-2"><div className="text-xs font-bold text-muted-foreground">Marcari23 Receiving Address</div><div className="flex flex-col gap-2 sm:flex-row"><Input value={cryptoConfig.address} readOnly className="font-mono text-xs" /><Button type="button" variant="outline" className="shrink-0" onClick={() => { navigator.clipboard.writeText(cryptoConfig.address); setCopied(true); setTimeout(() => setCopied(false), 1600) }}><Copy className="h-4 w-4" />{copied ? 'Copied' : 'Copy Address'}</Button></div></div>
-                          {cryptoConfig.qrCodeUrl && <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-background p-4"><div className="text-xs font-bold text-muted-foreground self-start">QR Code</div><img src={cryptoConfig.qrCodeUrl} alt={`QR code for ${cryptoConfig.currency} on ${cryptoConfig.network}`} className="h-44 w-44 rounded-md" /></div>}
+                          {cryptoConfig.qrCodeUrl && <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-background p-4"><div className="text-xs font-bold text-muted-foreground self-start">QR Code</div><img src={cryptoConfig.qrCodeUrl} alt={`QR code for ${cryptoConfig.currency} on ${cryptoConfig.network}`} className="h-36 w-36 sm:h-44 sm:w-44 rounded-md" /></div>}
                           <div className="space-y-3 rounded-lg border border-dashed border-border bg-background/60 p-4">
                             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                               <div>
@@ -771,7 +809,7 @@ const subtotal = (isBuyNow && buyNowItem
             {/* Step 3: Review */}
             {step === 3 && (
               <Card>
-                <CardContent className="p-6">
+                <CardContent className="p-4 sm:p-6">
                   <h2 className="font-display text-xl font-bold mb-5 flex items-center gap-2">
                     <CheckCircle2 className="h-5 w-5 text-primary" />
                     Review & Place Order
@@ -779,7 +817,7 @@ const subtotal = (isBuyNow && buyNowItem
 
                   <div className="space-y-5">
                     <div>
-                      <div className="flex items-center justify-between mb-2.5">
+                      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between mb-2.5">
                         <h3 className="text-sm font-bold">
                           Items ({isBuyNow && buyNowItem ? (buyNowItem.quantity || 1) : Object.values(quantities).reduce((s, q) => s + q, 0)})
                         </h3>
