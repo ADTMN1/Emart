@@ -2,6 +2,7 @@ import { Response, NextFunction } from 'express';
 import { AuthRequest } from '../types';
 import messageService from '../services/message.service';
 import { NotificationType, OrderRequestStatus } from '../services/notification.service';
+import profitTierService from '../services/profit-tier.service';
 import { sendSuccess, sendError } from '../utils/response';
 
 /**
@@ -603,6 +604,25 @@ class MessageController {
         return sendError(res, 'Order not found', 404);
       }
 
+      // Compute marketplace profit and payable amount from the active tiers,
+      // using the same tier resolution as the customer/admin order detail.
+      const tiers = await profitTierService.resolveActiveTiers();
+      let rate: number | null = null;
+      for (const tier of tiers) {
+        const min = tier.minAmount;
+        const max = tier.maxAmount === null ? Infinity : tier.maxAmount;
+        if (Number(order.total) >= min && Number(order.total) < max) {
+          rate = tier.rate;
+          break;
+        }
+      }
+      if (rate === null) {
+        rate = tiers.length > 0 ? tiers[tiers.length - 1].rate : 0.15;
+      }
+      const total = Number(order.total);
+      const profit = Math.round((total * rate + Number.EPSILON) * 100) / 100;
+      const payableAmount = Math.round((total - profit + Number.EPSILON) * 100) / 100;
+
       // Both address rows are fetched with a single de-duplicated query. They
       // stay mapped to their own FK, so a distinct billing/shipping pair is
       // preserved, and the FK columns are stripped from the response.
@@ -626,6 +646,8 @@ class MessageController {
       const { billingAddressId, shippingAddressId, ...orderWithoutAddressIds } = order;
       const payload = {
         ...orderWithoutAddressIds,
+        profit,
+        payableAmount,
         billingAddress: addressById.get(billingAddressId) ?? null,
         shippingAddress: addressById.get(shippingAddressId) ?? null,
       };

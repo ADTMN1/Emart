@@ -64,6 +64,8 @@ interface OrderDetail {
   domesticShipping: number;
   internationalShipping: number;
   insurance: number;
+  profit: number;
+  payableAmount: number;
   paymentStatus: string;
   paymentMethod?: string | null;
   paymentProofUrl?: string | null;
@@ -936,6 +938,14 @@ const [order, setOrder] = React.useState<OrderDetail | null>(null);
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Insurance</span>
                   <span>{formatCurrency(order.insurance, 'USD')}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Profit</span>
+                  <span>{formatCurrency(order.profit ?? 0, 'USD')}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Payable Amount</span>
+                  <span>{formatCurrency(order.payableAmount ?? order.total, 'USD')}</span>
                 </div>
                 <div className="border-t border-border pt-2 mt-2 flex justify-between font-semibold">
                   <span>Total</span>

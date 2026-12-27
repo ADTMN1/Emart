@@ -32,6 +32,8 @@ interface OrderDetail {
   status: string;
   subtotal: number;
   total: number;
+  profit: number;
+  payableAmount: number;
   shippingMethod: string;
   trackingNumber: string | null;
   estimatedDelivery: string | null;
@@ -464,6 +466,14 @@ export const SellerOrderDetail: React.FC = () => {
                 <div className="flex justify-between">
                   <span className="text-foreground/80 font-medium">Insurance</span>
                   <span className="font-semibold">{formatCurrency(order.total - order.subtotal - (order.shipment?.shippingCost || 0))}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-foreground/80 font-medium">Profit</span>
+                  <span className="font-semibold">{formatCurrency(order.profit)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-foreground/80 font-medium">Payable Amount</span>
+                  <span className="font-semibold">{formatCurrency(order.payableAmount)}</span>
                 </div>
               </div>
 
