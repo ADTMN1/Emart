@@ -325,10 +325,10 @@ export const SellerOrderRequests: React.FC = () => {
         <Card>
           <CardContent className="p-12 text-center">
             <Package className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
-            <h3 className="font-semibold text-lg mb-2">No order requests</h3>
-            <p className="text-sm text-muted-foreground">
-              When an admin sends an order to you for fulfillment, it will appear here.
-            </p>
+          <h3 className="font-semibold text-lg mb-2">No order requests</h3>
+          <p className="text-sm text-muted-foreground">
+            When a customer places an order for your products, it will appear here.
+          </p>
           </CardContent>
         </Card>
       ) : (

@@ -511,8 +511,8 @@ const subtotal = (isBuyNow && buyNowItem
           </div>
         </div>
 
-        <div className="grid lg:grid-cols-3 gap-6 lg:gap-8">
-          <div className="lg:col-span-2 space-y-6">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-8">
+          <div className="space-y-6 lg:col-span-2">
             {/* Step 1: Shipping */}
             {step >= 1 && (
               <Card>
@@ -916,7 +916,7 @@ const subtotal = (isBuyNow && buyNowItem
           </div>
 
           {/* Summary */}
-          <aside className="space-y-5 lg:sticky lg:top-24 self-start">
+          <aside className="space-y-5 lg:sticky lg:top-24 self-start lg:col-span-1">
             <Card>
               <CardContent className="p-5 lg:p-6 space-y-5">
                 <h3 className="font-display text-lg font-bold flex items-center gap-2">

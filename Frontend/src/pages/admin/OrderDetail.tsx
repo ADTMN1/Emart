@@ -940,7 +940,7 @@ const [order, setOrder] = React.useState<OrderDetail | null>(null);
                   <span>{formatCurrency(order.insurance, 'USD')}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">Profit</span>
+                  <span className="text-muted-foreground">Profit {order.total > 0 ? `(${((order.profit ?? 0) / order.total * 100).toFixed(0)}%)` : ''}</span>
                   <span>{formatCurrency(order.profit ?? 0, 'USD')}</span>
                 </div>
                 <div className="flex justify-between">

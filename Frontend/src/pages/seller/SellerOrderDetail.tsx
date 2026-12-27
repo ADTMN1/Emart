@@ -468,7 +468,7 @@ export const SellerOrderDetail: React.FC = () => {
                   <span className="font-semibold">{formatCurrency(order.total - order.subtotal - (order.shipment?.shippingCost || 0))}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-foreground/80 font-medium">Profit</span>
+                  <span className="text-foreground/80 font-medium">Profit {order.total > 0 ? `(${((order.profit ?? 0) / order.total * 100).toFixed(0)}%)` : ''}</span>
                   <span className="font-semibold">{formatCurrency(order.profit)}</span>
                 </div>
                 <div className="flex justify-between">
