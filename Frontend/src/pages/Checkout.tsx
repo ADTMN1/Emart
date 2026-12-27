@@ -26,6 +26,7 @@ import { OptimizedImage } from '@/components/ui/OptimizedImage'
 import type { Product } from '@/lib/types'
 import { cn, formatCurrency } from '@/lib/utils'
 import { useToast } from '@/components/ui/Toast'
+import { useCart } from '@/contexts/CartContext'
 import { SuccessState, EmptyCart } from '@/components/ui/States'
 import { useAuth } from '@/contexts/AuthContext'
 import { cachedApi, invalidateCache, api } from '@/lib/api'
@@ -87,6 +88,7 @@ const InlineField: React.FC<{ error?: string; children: React.ReactNode }> = ({ 
 const Checkout: React.FC = () => {
   const navigate = useNavigate()
   const { toast } = useToast()
+  const { refreshCartCount } = useCart()
   const { user, isLoading } = useAuth()
   const [step, setStep] = React.useState<1 | 2 | 3>(1)
   const [sameAddress, setSameAddress] = React.useState(true)
@@ -246,8 +248,42 @@ const Checkout: React.FC = () => {
     setPaymentScreenshot(file)
     setPaymentScreenshotError('')
 
+    // Compress the image before creating the data URL to reduce upload size
     const reader = new FileReader()
-    reader.onload = () => setPaymentScreenshotPreview(typeof reader.result === 'string' ? reader.result : null)
+    reader.onload = () => {
+      const img = new Image()
+      img.onload = () => {
+        const canvas = document.createElement('canvas')
+        const MAX_WIDTH = 1200
+        const MAX_HEIGHT = 1200
+        let width = img.width
+        let height = img.height
+
+        if (width > height) {
+          if (width > MAX_WIDTH) {
+            height = Math.round(height * (MAX_WIDTH / width))
+            width = MAX_WIDTH
+          }
+        } else {
+          if (height > MAX_HEIGHT) {
+            width = Math.round(width * (MAX_HEIGHT / height))
+            height = MAX_HEIGHT
+          }
+        }
+
+        canvas.width = width
+        canvas.height = height
+        const ctx = canvas.getContext('2d')
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height)
+          const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.7)
+          setPaymentScreenshotPreview(compressedDataUrl)
+        } else {
+          setPaymentScreenshotPreview(typeof reader.result === 'string' ? reader.result : null)
+        }
+      }
+      img.src = typeof reader.result === 'string' ? reader.result : ''
+    }
     reader.readAsDataURL(file)
   }
 
@@ -323,6 +359,8 @@ const subtotal = (isBuyNow && buyNowItem
       invalidateCache.cart()
       setCreatedOrder(res)
       setSubmitted(true)
+      // Clear the cart count in the navbar after successful order placement
+      await refreshCartCount()
       toast({
         variant: 'success',
         title: 'Order placed successfully!',
@@ -647,12 +685,12 @@ const subtotal = (isBuyNow && buyNowItem
                           <div className="space-y-2"><div className="text-xs font-bold text-muted-foreground">Marcari23 Receiving Address</div><div className="flex flex-col gap-2 sm:flex-row"><Input value={cryptoConfig.address} readOnly className="font-mono text-xs" /><Button type="button" variant="outline" className="shrink-0" onClick={() => { navigator.clipboard.writeText(cryptoConfig.address); setCopied(true); setTimeout(() => setCopied(false), 1600) }}><Copy className="h-4 w-4" />{copied ? 'Copied' : 'Copy Address'}</Button></div></div>
                           {cryptoConfig.qrCodeUrl && <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-background p-4"><div className="text-xs font-bold text-muted-foreground self-start">QR Code</div><img src={cryptoConfig.qrCodeUrl} alt={`QR code for ${cryptoConfig.currency} on ${cryptoConfig.network}`} className="h-44 w-44 rounded-md" /></div>}
                           <div className="space-y-3 rounded-lg border border-dashed border-border bg-background/60 p-4">
-                            <div className="flex items-center justify-between gap-3">
+                            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                               <div>
                                 <div className="text-xs font-bold text-muted-foreground uppercase tracking-[0.14em]">Payment proof</div>
                                 <p className="mt-1 text-sm text-muted-foreground">Upload a screenshot of your crypto transfer after sending the funds.</p>
                               </div>
-                              <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-sm font-medium text-foreground hover:bg-muted">
+                              <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-sm font-medium text-foreground hover:bg-muted shrink-0">
                                 <Upload className="h-4 w-4" />
                                 Upload
                                 <input type="file" accept="image/*" className="hidden" onChange={handlePaymentScreenshotChange} />

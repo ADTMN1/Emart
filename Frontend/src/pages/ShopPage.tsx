@@ -6,6 +6,7 @@ import { ProductCard } from '@/components/ui/ProductCard';
 import { Loading } from '@/components/ui/States';
 import { useToast } from '@/components/ui/Toast';
 import { api } from '@/lib/api';
+import { resolveImageUrl } from '@/lib/imageOptimization';
 
 interface Shop {
   id: string;
@@ -118,7 +119,7 @@ export default function ShopPage() {
       <div className="overflow-hidden rounded-2xl border border-border bg-card">
         {shop.bannerUrl ? (
           <div className="h-36 w-full overflow-hidden bg-muted sm:h-48">
-            <img src={shop.bannerUrl} alt={`${shop.storeName} banner`} className="h-full w-full object-cover" />
+            <img src={resolveImageUrl(shop.bannerUrl)} alt={`${shop.storeName} banner`} className="h-full w-full object-cover" />
           </div>
         ) : (
           <div className="h-24 bg-gradient-to-r from-destructive/15 via-primary/10 to-muted sm:h-32" />
@@ -126,7 +127,7 @@ export default function ShopPage() {
         <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-end sm:p-6">
           <div className="-mt-16 flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-2xl border-4 border-card bg-background shadow-sm sm:-mt-20 sm:h-28 sm:w-28">
             {shop.logoUrl ? (
-              <img src={shop.logoUrl} alt={`${shop.storeName} logo`} className="h-full w-full object-contain" />
+              <img src={resolveImageUrl(shop.logoUrl)} alt={`${shop.storeName} logo`} className="h-full w-full object-contain" />
             ) : (
               <StoreIcon className="h-9 w-9 text-destructive" />
             )}

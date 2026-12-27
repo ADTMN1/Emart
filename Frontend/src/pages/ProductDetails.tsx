@@ -28,7 +28,7 @@ import { OptimizedImage } from '@/components/ui/OptimizedImage'
 import { useToast } from '@/components/ui/Toast'
 import { cn, formatCurrency } from '@/lib/utils'
 import { cachedApi, api, invalidateCache } from '@/lib/api'
-import { getOptimizedImageUrlCustom } from '@/lib/imageOptimization'
+import { getOptimizedImageUrlCustom, resolveImageUrl } from '@/lib/imageOptimization'
 import { useCart } from '@/contexts/CartContext'
 import { useFavorites } from '@/contexts/FavoritesContext'
 import { useAuth } from '@/contexts/AuthContext'
@@ -517,7 +517,7 @@ const ProductDetails: React.FC = () => {
               <div className="h-11 w-11 rounded-xl bg-primary-50 text-primary flex items-center justify-center overflow-hidden shrink-0">
                 {product.sellerProfile?.logoUrl ? (
                   <img
-                    src={product.sellerProfile.logoUrl}
+                    src={resolveImageUrl(product.sellerProfile.logoUrl)}
                     alt={`${product.sellerProfile.storeName || 'Shop'} logo`}
                     className="h-full w-full object-contain"
                   />

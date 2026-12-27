@@ -11,6 +11,7 @@ import {
   Loader2,
 } from 'lucide-react'
 import { cn, formatCurrency } from '@/lib/utils'
+import { resolveImageUrl } from '@/lib/imageOptimization'
 import { Badge } from './Badge'
 import { Button } from './Button'
 import { OptimizedImage } from './OptimizedImage'
@@ -487,12 +488,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         )}
 
         <div className="min-h-[16px] flex items-center gap-1.5 text-xs text-muted-foreground">
-          {product.sellerProfile?.logoUrl ? (
-            <img
-              src={product.sellerProfile.logoUrl}
-              alt=""
-              className="h-4 w-4 shrink-0 rounded object-contain"
-            />
+            {product.sellerProfile?.logoUrl ? (
+              <img
+                src={resolveImageUrl(product.sellerProfile.logoUrl)}
+                alt=""
+                className="h-4 w-4 shrink-0 rounded object-contain"
+              />
           ) : normalizeSellerType(product.sellerType) === 'Shop' ? (
             <Store className="h-3 w-3 shrink-0" />
           ) : (
