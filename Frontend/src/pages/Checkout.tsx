@@ -700,7 +700,7 @@ const subtotal = (isBuyNow && buyNowItem
                             {paymentScreenshotPreview ? (
                               <div className="space-y-3">
                                 <div className="relative overflow-hidden rounded-lg border border-border bg-muted/50 p-2">
-                                  <img src={paymentScreenshotPreview} alt="Payment proof upload preview" className="max-h-52 w-full rounded-md object-contain" />
+                                  <img src={paymentScreenshotPreview} alt="Payment proof upload preview" className="max-h-52 max-w-full rounded-md object-contain mx-auto" />
                                 </div>
                                 <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
                                   <span className="truncate font-medium text-foreground">{paymentScreenshot?.name}</span>
