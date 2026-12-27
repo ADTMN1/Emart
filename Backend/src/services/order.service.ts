@@ -716,8 +716,7 @@ export class OrderService {
    * created. All email failures are caught internally so they never propagate
    * to the order creation flow.
    *
-   * Only marketplace sellers (sourceType === 'SELLER') receive notifications.
-   * CJ supplier products are excluded — they do not generate seller emails.
+   * All sellers (including CJ-sourced products) receive notifications.
    * Each seller receives only their own order items.
    */
   private async sendOrderNotificationEmails(order: any, userId: string): Promise<void> {
@@ -774,11 +773,11 @@ export class OrderService {
       }
     }
 
-    // ---- Group items by marketplace seller (exclude CJ supplier products) ----
+    // ---- Group items by seller (include both marketplace and CJ-sourced products) ----
     const sellerGroups = new Map<string, { items: typeof emailItems }>();
     for (const item of order.items || []) {
       const product = item.product;
-      if (!product || product.sourceType !== 'SELLER' || !product.sellerId) continue;
+      if (!product || !product.sellerId) continue;
       const sellerId = product.sellerId as string;
       if (!sellerGroups.has(sellerId)) {
         sellerGroups.set(sellerId, { items: [] });
