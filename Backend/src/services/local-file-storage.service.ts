@@ -44,6 +44,7 @@ const ALL_NAMESPACES: StorageNamespace[] = [
   STORAGE_NAMESPACE.products,
   STORAGE_NAMESPACE.shopMedia,
   STORAGE_NAMESPACE.sellerDocuments,
+  STORAGE_NAMESPACE.messageAttachments,
 ];
 
 export class LocalFileStorageService {

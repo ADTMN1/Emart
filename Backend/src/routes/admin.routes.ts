@@ -47,6 +47,7 @@ import {
   createConversationValidation,
 } from '../middleware/validations/message.validation';
 import { validate } from '../middleware/validator';
+import { uploadMessageAttachments } from '../middleware/upload';
 import { authenticate, authorize } from '../middleware/auth';
 
 const router = Router();
@@ -221,11 +222,16 @@ router.post(
   messageController.getOrCreateConversation.bind(messageController),
 );
 router.get(
+  '/conversations',
+  messageController.listAdminConversations.bind(messageController),
+);
+router.get(
   '/conversations/:id/messages',
   messageController.getAdminMessages.bind(messageController),
 );
 router.post(
   '/conversations/:id/messages',
+  uploadMessageAttachments,
   sendMessageValidation,
   validate,
   messageController.sendAdminMessage.bind(messageController),

@@ -59,6 +59,7 @@ const AdminDeposits = lazy(() => import('./pages/admin/Deposits').then((module) 
 const AdminSellerApplications = lazy(() => import('./pages/admin/SellerApplications').then((module) => ({ default: module.AdminSellerApplications })))
 const AdminSellerAccounts = lazy(() => import('./pages/admin/SellerAccounts').then((module) => ({ default: module.AdminSellerAccounts })))
 const AdminOrderMessages = lazy(() => import('./pages/admin/OrderMessages').then((module) => ({ default: module.AdminOrderMessages })))
+const AdminMessages = lazy(() => import('./pages/admin/AdminMessages').then((module) => ({ default: module.AdminMessages })))
 const AdminNotifications = lazy(() => import('./pages/admin/Notifications').then((module) => ({ default: module.AdminNotifications })))
 const AdminSupport = lazy(() => import('./pages/admin/Support').then((module) => ({ default: module.AdminSupport })))
 const AdminLoanRequests = lazy(() => import('./pages/admin/LoanRequests').then((module) => ({ default: module.AdminLoanRequests })))
@@ -155,6 +156,7 @@ function App() {
 <Route path="orders" element={<AdminOrders />} />
               <Route path="orders/:id" element={<AdminOrderDetail />} />
               <Route path="orders/:orderId/messages" element={<AdminOrderMessages />} />
+              <Route path="messages" element={<AdminMessages />} />
               <Route path="notifications" element={<AdminNotifications />} />
           <Route path="reports" element={<AdminReports />} />
           <Route path="sellers" element={<AdminSellerApplications />} />

@@ -1,6 +1,6 @@
 import { apiCache, getCacheKey, cacheConfig } from './apiCache'
 
-const API_BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5000').replace(/\/$/, '') + '/api/v1';
+export const API_BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5000').replace(/\/$/, '') + '/api/v1';
 
 /** Requests that take longer than this are aborted so pages never hang on a silent backend. */
 const REQUEST_TIMEOUT_MS = 30000;
@@ -32,8 +32,9 @@ export async function apiFetch<T = any>(
   const { useCache = false, cacheTTL, ...fetchOptions } = options
   const token = localStorage.getItem('emart_token');
 
+  const isFormData = typeof FormData !== 'undefined' && fetchOptions.body instanceof FormData;
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(fetchOptions.headers as Record<string, string>),
   };
 
@@ -846,11 +847,35 @@ export interface AdminSellerProfile {
   storeName: string;
 }
 
+export interface MessageAttachment {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  url: string;
+}
+
+export interface ConversationLastMessage {
+  id: string;
+  body: string;
+  fromSeller?: boolean;
+  senderUserId?: string;
+  attachmentCount?: number;
+  preview?: string;
+  createdAt: string;
+}
+
 export interface AdminConversationSummary {
   id: string;
-  sellerId: string;
+  kind?: 'order' | 'direct';
+  orderId?: string | null;
+  orderNumber?: string | null;
+  orderStatus?: string | null;
+  subject?: string | null;
+  sellerId?: string;
   seller: AdminSellerProfile;
-  lastMessage: { id: string; body: string; senderUserId: string; createdAt: string } | null;
+  updatedAt?: string;
+  lastMessage: ConversationLastMessage | null;
   unreadCount: number;
 }
 
@@ -868,10 +893,12 @@ export interface ThreadMessage {
   senderName: string;
   readAt: string | null;
   createdAt: string;
+  attachments?: MessageAttachment[];
+  isOwn?: boolean;
 }
 
 export interface ThreadPayload {
-  conversation: { id: string };
+  conversation: { id: string; orderId?: string | null; subject?: string | null };
   order: { id: string; orderNumber: string; status: string } | null;
   seller: AdminSellerProfile | null;
   messages: ThreadMessage[];
@@ -880,11 +907,13 @@ export interface ThreadPayload {
 
 export interface SellerConversationSummary {
   id: string;
-  orderId: string;
-  orderNumber: string;
-  orderStatus: string;
+  kind: 'order' | 'direct';
+  orderId: string | null;
+  orderNumber: string | null;
+  orderStatus: string | null;
+  subject: string | null;
   updatedAt: string;
-  lastMessage: { id: string; body: string; fromSeller: boolean; createdAt: string } | null;
+  lastMessage: ConversationLastMessage | null;
   unreadCount: number;
 }
 
@@ -927,10 +956,48 @@ export interface NotificationItem {
   createdAt: string;
 }
 
+export async function fetchAuthenticatedBlob(url: string): Promise<Blob> {
+  const token = localStorage.getItem('emart_token');
+  const fullUrl = url.startsWith('http') ? url : `${API_BASE_URL}${url.startsWith('/') ? url : `/${url}`}`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(fullUrl, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new ApiError('Could not load attachment', response.status);
+    }
+    return response.blob();
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function messageBody(body: string, files?: File[]): BodyInit {
+  if (!files || files.length === 0) return JSON.stringify({ body });
+  const form = new FormData();
+  form.append('body', body);
+  for (const file of files) form.append('attachments', file);
+  return form;
+}
+
 export const messageApi = {
   // --- Admin (mounted under /admin, envelope-rewritten to absolute paths) ---
   adminConversations: (orderId: string) =>
     api.get<AdminOrderConversations>(`/admin/orders/${orderId}/conversations`),
+
+  adminConversationInbox: (params?: { page?: number; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const query = qs.toString();
+    return api.get<{
+      conversations: AdminConversationSummary[];
+      pagination: PaginationInfo;
+    }>(`/admin/conversations${query ? `?${query}` : ''}`);
+  },
 
   adminEnsureConversation: (orderId: string, sellerId: string) =>
     api.post<{ id: string; orderId: string; orderNumber: string; seller: AdminSellerProfile }>(`/admin/orders/${orderId}/conversations`, { sellerId }),
@@ -938,8 +1005,11 @@ export const messageApi = {
   adminMessages: (conversationId: string) =>
     api.get<ThreadPayload>(`/admin/conversations/${conversationId}/messages`),
 
-  adminSendMessage: (conversationId: string, body: string) =>
-    api.post<ThreadMessage>(`/admin/conversations/${conversationId}/messages`, { body }),
+  adminSendMessage: (conversationId: string, body: string, files?: File[]) =>
+    apiFetch<ThreadMessage>(`/admin/conversations/${conversationId}/messages`, {
+      method: 'POST',
+      body: messageBody(body, files),
+    }),
 
   adminMarkRead: (conversationId: string) =>
     api.patch<{ updated: number }>(`/admin/conversations/${conversationId}/read`),
@@ -956,11 +1026,31 @@ export const messageApi = {
     }>(`/seller/conversations${query ? `?${query}` : ''}`);
   },
 
+  sellerStartConversation: (input: {
+    orderId?: string;
+    subject?: string;
+    body: string;
+    files?: File[];
+  }) => {
+    const form = new FormData();
+    form.append('body', input.body);
+    if (input.orderId) form.append('orderId', input.orderId);
+    if (input.subject) form.append('subject', input.subject);
+    if (input.files) for (const f of input.files) form.append('attachments', f);
+    return apiFetch<ThreadPayload>('/seller/conversations', {
+      method: 'POST',
+      body: form,
+    });
+  },
+
   sellerMessages: (conversationId: string) =>
     api.get<ThreadPayload>(`/seller/conversations/${conversationId}/messages`),
 
-  sellerSendMessage: (conversationId: string, body: string) =>
-    api.post<ThreadMessage>(`/seller/conversations/${conversationId}/messages`, { body }),
+  sellerSendMessage: (conversationId: string, body: string, files?: File[]) =>
+    apiFetch<ThreadMessage>(`/seller/conversations/${conversationId}/messages`, {
+      method: 'POST',
+      body: messageBody(body, files),
+    }),
 
   sellerMarkRead: (conversationId: string) =>
     api.patch<{ updated: number }>(`/seller/conversations/${conversationId}/read`),

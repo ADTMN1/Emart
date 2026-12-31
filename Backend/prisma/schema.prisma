@@ -514,11 +514,12 @@ model ProductRating {
 /// constraint. The customer who placed the order has no relation to it.
 model Conversation {
   id            String         @id @default(uuid())
-  orderId       String
+  orderId       String?
   sellerId      String
+  subject       String?
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
-  order         Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  order         Order?         @relation(fields: [orderId], references: [id], onDelete: Cascade)
   seller        SellerProfile  @relation(fields: [sellerId], references: [id], onDelete: Cascade)
   messages      Message[]
   notifications Notification[]
@@ -532,11 +533,13 @@ model Conversation {
 /// A single message inside a conversation. `readAt` records when the RECIPIENT
 /// read the message (it is set when the opposite side opens/marks the thread as
 /// read); a null `readAt` means the recipient has not read it yet.
+/// `attachments` stores an array of private-storage file descriptors as JSON.
 model Message {
   id             String         @id @default(uuid())
   conversationId String
   senderUserId   String
-  body           String
+  body           String         @default("")
+  attachments    Json?
   readAt         DateTime?
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt

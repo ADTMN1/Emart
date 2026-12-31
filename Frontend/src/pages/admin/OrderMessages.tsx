@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useNavigate, useParams, Link } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import {
   ArrowLeft,
   Loader2,
@@ -30,6 +30,8 @@ import { cn } from '@/lib/utils';
  */
 export const AdminOrderMessages: React.FC = () => {
   const { orderId } = useParams<{ orderId: string }>();
+  const [searchParams] = useSearchParams();
+  const deepLinkConv = searchParams.get('conversationId');
   const navigate = useNavigate();
   const { toast } = useToast();
 
@@ -94,6 +96,11 @@ export const AdminOrderMessages: React.FC = () => {
     if (!data || !orderId || autoResolvedRef.current || thread || threadLoading) {
       return;
     }
+    if (deepLinkConv && data.conversations.some((c) => c.id === deepLinkConv)) {
+      autoResolvedRef.current = true;
+      loadThread(deepLinkConv);
+      return;
+    }
     if (data.sellers.length === 0) {
       autoResolvedRef.current = true;
       return;
@@ -130,7 +137,7 @@ export const AdminOrderMessages: React.FC = () => {
       autoResolvedRef.current = true;
       loadThread(data.conversations[0].id);
     }
-  }, [data, thread, threadLoading, loadThread, loadOverview, orderId, toast]);
+  }, [data, thread, threadLoading, loadThread, loadOverview, orderId, toast, deepLinkConv]);
 
   const handleStart = async (sellerId: string) => {
     if (!orderId) return;
@@ -150,12 +157,22 @@ export const AdminOrderMessages: React.FC = () => {
     }
   };
 
-  const handleSend = async (body: string): Promise<ThreadMessage> => {
+  React.useEffect(() => {
+    if (!activeConv) return;
+    const timer = window.setInterval(() => {
+      messageApi
+        .adminMessages(activeConv)
+        .then((res) => setThread(res))
+        .catch(() => undefined);
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [activeConv]);
+
+  const handleSend = async (body: string, files?: File[]): Promise<ThreadMessage> => {
     if (!activeConv) throw new Error('No conversation selected');
-    const sent = await messageApi.adminSendMessage(activeConv, body);
-    setThread((prev) =>
-      prev ? { ...prev, messages: [...prev.messages, sent] } : prev,
-    );
+    const sent = await messageApi.adminSendMessage(activeConv, body, files);
+    const refreshed = await messageApi.adminMessages(activeConv);
+    setThread(refreshed);
     notificationsChanged();
     return sent;
   };
@@ -248,7 +265,7 @@ export const AdminOrderMessages: React.FC = () => {
                         <p className="font-semibold text-sm truncate">{seller.storeName}</p>
                         {conv?.lastMessage ? (
                           <p className="text-xs text-muted-foreground truncate mt-0.5">
-                            {conv.lastMessage.body}
+                             {conv.lastMessage.preview || conv.lastMessage.body || `${conv.lastMessage.attachmentCount || 1} attachment(s)`}
                           </p>
                         ) : (
                           <p className="text-xs text-muted-foreground mt-0.5">No messages yet</p>
@@ -312,6 +329,10 @@ export const AdminOrderMessages: React.FC = () => {
                   messages={thread.messages}
                   viewerRole="admin"
                   sendMessage={handleSend}
+                  title={thread.seller?.storeName || 'Seller'}
+                  subtitle={`Order ${data.order.orderNumber} · Marcari23 admin`}
+                  onRefresh={() => activeConv && loadThread(activeConv)}
+                  refreshing={threadLoading}
                 />
               </>
             ) : threadLoading ? (

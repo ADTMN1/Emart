@@ -1107,24 +1107,31 @@ export class SellerService {
       });
     }
 
-    return this.prisma.sellerPaymentMethod.create({
-      data: {
-        sellerId: profile.id,
-        type: type as PaymentMethodType,
-        details,
-        isDefault: shouldBeDefault,
-        isActive: true,
-      },
-      select: {
-        id: true,
-        type: true,
-        details: true,
-        isDefault: true,
-        isActive: true,
-        createdAt: true,
-        updatedAt: true,
-      },
-    });
+    try {
+      return await this.prisma.sellerPaymentMethod.create({
+        data: {
+          sellerId: profile.id,
+          type: type as PaymentMethodType,
+          details,
+          isDefault: shouldBeDefault,
+          isActive: true,
+        },
+        select: {
+          id: true,
+          type: true,
+          details: true,
+          isDefault: true,
+          isActive: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
+    } catch (err: any) {
+      if (err?.code === 'P2002') {
+        throw new ConflictError('You already have a payment method of this type. Edit the existing one instead.');
+      }
+      throw err;
+    }
   }
 
   /** PUT /seller/payment-methods/:id — update a payment method. */

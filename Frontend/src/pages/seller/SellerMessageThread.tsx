@@ -18,6 +18,7 @@ export const SellerMessageThread: React.FC = () => {
   const [thread, setThread] = React.useState<ThreadPayload | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const pollingRef = React.useRef(false);
 
   const loadThread = React.useCallback(async () => {
     if (!id) return;
@@ -41,10 +42,27 @@ export const SellerMessageThread: React.FC = () => {
     loadThread();
   }, [loadThread]);
 
-  const handleSend = async (body: string): Promise<ThreadMessage> => {
+  React.useEffect(() => {
+    if (!id) return;
+    const timer = window.setInterval(() => {
+      if (pollingRef.current) return;
+      pollingRef.current = true;
+      messageApi
+        .sellerMessages(id)
+        .then((res) => setThread(res))
+        .catch(() => undefined)
+        .finally(() => {
+          pollingRef.current = false;
+        });
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [id]);
+
+  const handleSend = async (body: string, files?: File[]): Promise<ThreadMessage> => {
     if (!id) throw new Error('No conversation selected');
-    const sent = await messageApi.sellerSendMessage(id, body);
-    setThread((prev) => (prev ? { ...prev, messages: [...prev.messages, sent] } : prev));
+    const sent = await messageApi.sellerSendMessage(id, body, files);
+    const refreshed = await messageApi.sellerMessages(id);
+    setThread(refreshed);
     notificationsChanged();
     return sent;
   };
@@ -78,7 +96,9 @@ export const SellerMessageThread: React.FC = () => {
         </Button>
         <div className="flex-1 min-w-0">
           <h1 className="font-display text-lg font-bold truncate">
-            Order {thread.order?.orderNumber ?? 'Conversation'}
+            {thread.order?.orderNumber
+              ? `Order ${thread.order.orderNumber}`
+              : thread.conversation.subject || 'Marcari23 Admin'}
           </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
             Conversation with Marcari23 management
@@ -92,7 +112,19 @@ export const SellerMessageThread: React.FC = () => {
         )}
       </div>
 
-      <MessageThread messages={thread.messages} viewerRole="seller" sendMessage={handleSend} />
+      <MessageThread
+        messages={thread.messages}
+        viewerRole="seller"
+        sendMessage={handleSend}
+        title={
+          thread.order?.orderNumber
+            ? `Order ${thread.order.orderNumber}`
+            : thread.conversation.subject || 'Marcari23 Admin'
+        }
+        subtitle={`Marcari23 management${thread.order?.status ? ` · ${thread.order.status.replace(/_/g, ' ')}` : ''}`}
+        onRefresh={loadThread}
+        refreshing={loading}
+      />
     </div>
   );
 };

@@ -1,8 +1,14 @@
+import { Prisma } from '@prisma/client';
 import prisma from '../config/database';
 import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors';
 import { PaginationParams } from '../types';
 import NotificationService, { NotificationService as NotificationServiceClass, NotificationType } from './notification.service';
 import sellerServiceSingleton from './seller.service';
+import messageAttachmentStorage, {
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  MessageAttachmentResponse,
+  StoredMessageAttachment,
+} from './message-attachment-storage.service';
 
 export const MESSAGE_MAX_LENGTH = 2000;
 
@@ -17,29 +23,21 @@ interface SellerServiceLike {
   requireApprovedSeller: (userId: string) => Promise<SellerProfileLike>;
 }
 
-/**
- * Order-specific Admin ↔ Seller messaging (Phase 7).
- *
- * A conversation belongs to exactly one (order, seller) pair — an order may
- * contain items from several sellers, so the unique (orderId, sellerId)
- * constraint yields one conversation per order+seller and no accidental
- * duplicates. Customers have no relation to conversations.
- *
- * Authorization rules:
- *  - Admin methods rely on the router-level `authorize('ADMIN')`.
- *  - Seller methods call `requireApprovedSeller` (authenticated user →
- *    SellerProfile → APPROVED) and every conversation is looked up by the
- *    caller's own seller profile id — identity/ownership always comes from the
- *    authenticated user, never from the request body.
- *
- * `Message.readAt` records when the RECIPIENT read the message. It is set by
- * the opposite side calling markRead; messages sent by the current user are
- * never marked read by them.
- */
+export interface SendMessageInput {
+  body?: string;
+  files?: Express.Multer.File[];
+}
+
+export interface StartConversationInput extends SendMessageInput {
+  orderId?: string;
+  subject?: string;
+}
+
 export class MessageService {
   private prisma: typeof prisma;
   private notifications: NotificationServiceClass;
   private sellerAuth: SellerServiceLike;
+  private attachments = messageAttachmentStorage;
 
   constructor(
     prismaClient: typeof prisma = prisma,
@@ -55,9 +53,9 @@ export class MessageService {
     return this.prisma;
   }
 
-  private assertBody(body: string): string {
+  private assertBody(body: unknown, hasAttachments: boolean): string {
     const trimmed = typeof body === 'string' ? body.trim() : '';
-    if (!trimmed) {
+    if (!trimmed && !hasAttachments) {
       throw new ValidationError('Message cannot be empty.');
     }
     if (trimmed.length > MESSAGE_MAX_LENGTH) {
@@ -66,7 +64,73 @@ export class MessageService {
     return trimmed;
   }
 
-  /** Distinct seller ids whose products are part of an order. */
+  private normalizeInput(input: string | SendMessageInput): SendMessageInput {
+    return typeof input === 'string' ? { body: input } : input;
+  }
+
+  private assertFiles(files?: Express.Multer.File[]): Express.Multer.File[] {
+    const list = files || [];
+    if (list.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+      throw new ValidationError(`You can attach at most ${MAX_ATTACHMENTS_PER_MESSAGE} files per message.`);
+    }
+    return list;
+  }
+
+  private async storeAttachments(
+    conversationId: string,
+    files: Express.Multer.File[],
+  ): Promise<StoredMessageAttachment[]> {
+    const stored: StoredMessageAttachment[] = [];
+    try {
+      for (const file of files) {
+        stored.push(await this.attachments.upload(conversationId, file));
+      }
+      return stored;
+    } catch (error) {
+      await Promise.all(stored.map((a) => this.attachments.remove(a)));
+      throw error;
+    }
+  }
+
+  private formatAttachments(
+    conversationId: string,
+    raw: Prisma.JsonValue | null | undefined,
+  ): MessageAttachmentResponse[] {
+    if (!Array.isArray(raw)) return [];
+    return (raw as unknown as StoredMessageAttachment[])
+      .filter((a) => a && typeof a.id === 'string' && typeof a.path === 'string')
+      .map((a) => this.attachments.toResponse(conversationId, a));
+  }
+
+  private messageData(
+    conversationId: string,
+    senderUserId: string,
+    body: string,
+    attachments: StoredMessageAttachment[],
+  ) {
+    return {
+      conversationId,
+      senderUserId,
+      body,
+      ...(attachments.length > 0
+        ? { attachments: attachments as unknown as Prisma.InputJsonValue }
+        : {}),
+    };
+  }
+
+  private async touchConversation(conversationId: string) {
+    await this.prisma.conversation.update({
+      where: { id: conversationId },
+      data: { updatedAt: new Date() },
+    });
+  }
+
+  private notificationPreview(body: string, attachments: StoredMessageAttachment[]): string {
+    if (body) return body.slice(0, 160);
+    if (attachments.length === 1) return `Sent an attachment: ${attachments[0].name}`;
+    return `Sent ${attachments.length} attachments`;
+  }
+
   private async resolveOrderSellers(orderId: string) {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
@@ -84,7 +148,6 @@ export class MessageService {
     return { order, sellerIds };
   }
 
-  /** Unread per-conversation counts for the viewing user (messages they haven't read). */
   private async unreadCounts(conversationIds: string[], viewerUserId: string): Promise<Map<string, number>> {
     if (conversationIds.length === 0) {
       return new Map();
@@ -101,12 +164,19 @@ export class MessageService {
     return new Map(grouped.map((g) => [g.conversationId, g._count._all]));
   }
 
-  private async conversationBundle(conversation: { id: string; orderId: string; sellerId: string }) {
+  private async conversationBundle(conversation: {
+    id: string;
+    orderId: string | null;
+    sellerId: string;
+    subject: string | null;
+  }) {
     const [order, seller] = await Promise.all([
-      this.prisma.order.findUnique({
-        where: { id: conversation.orderId },
-        select: { id: true, orderNumber: true },
-      }),
+      conversation.orderId
+        ? this.prisma.order.findUnique({
+            where: { id: conversation.orderId },
+            select: { id: true, orderNumber: true },
+          })
+        : Promise.resolve(null),
       this.prisma.sellerProfile.findUnique({
         where: { id: conversation.sellerId },
         select: { id: true, storeName: true },
@@ -117,20 +187,27 @@ export class MessageService {
         id: conversation.id,
         orderId: conversation.orderId,
         orderNumber: order?.orderNumber ?? conversation.orderId,
+        subject: conversation.subject,
         seller: seller ? { id: seller.id, storeName: seller.storeName } : { id: conversation.sellerId, storeName: 'Seller' },
       },
     };
   }
 
-  private async enrichMessages(conversation: { id: string; orderId: string; sellerId: string }, messages: any[]) {
+  private async enrichMessages(
+    conversation: { id: string; orderId: string | null; sellerId: string; subject?: string | null },
+    messages: any[],
+    currentUserId?: string,
+  ) {
     const [order, seller] = await Promise.all([
-      this.prisma.order.findUnique({
-        where: { id: conversation.orderId },
-        select: { id: true, orderNumber: true, status: true },
-      }),
+      conversation.orderId
+        ? this.prisma.order.findUnique({
+            where: { id: conversation.orderId },
+            select: { id: true, orderNumber: true, status: true },
+          })
+        : Promise.resolve(null),
       this.prisma.sellerProfile.findUnique({
         where: { id: conversation.sellerId },
-        select: { id: true, storeName: true },
+        select: { id: true, storeName: true, userId: true },
       }),
     ]);
 
@@ -141,7 +218,11 @@ export class MessageService {
     const roleById = new Map(senders.map((u) => [u.id, u.role]));
 
     return {
-      conversation: { id: conversation.id },
+      conversation: {
+        id: conversation.id,
+        orderId: conversation.orderId,
+        subject: conversation.subject ?? null,
+      },
       order: order ? { id: order.id, orderNumber: order.orderNumber, status: order.status } : null,
       seller: seller ? { id: seller.id, storeName: seller.storeName } : null,
       messages: messages.map((m) => {
@@ -154,20 +235,61 @@ export class MessageService {
           senderName: isAdmin ? 'Marcari23 Admin' : seller?.storeName || 'Seller',
           readAt: m.readAt,
           createdAt: m.createdAt,
+          attachments: this.formatAttachments(conversation.id, m.attachments),
+          isOwn: currentUserId ? m.senderUserId === currentUserId : undefined,
         };
       }),
     };
+  }
+
+  private lastMessagePreview(
+    last: { id: string; body: string; senderUserId?: string; sender?: { role: string }; attachments?: Prisma.JsonValue } | null,
+    fromSeller: boolean,
+  ) {
+    if (!last) return null;
+    const attachments = this.formatAttachments('', last.attachments);
+    return {
+      id: last.id,
+      body: last.body,
+      fromSeller,
+      attachmentCount: attachments.length,
+      preview: last.body || (attachments.length ? `Sent ${attachments.length} attachment${attachments.length > 1 ? 's' : ''}` : ''),
+      createdAt: (last as any).createdAt,
+    };
+  }
+
+  private async notifyAdmins(
+    conversation: { id: string; orderId: string | null },
+    storeName: string,
+    preview: string,
+    messageId: string,
+    orderNumber?: string | null,
+  ) {
+    const admins = await this.prisma.user.findMany({
+      where: { role: 'ADMIN' },
+      select: { id: true },
+    });
+    await Promise.all(
+      admins.map((admin) =>
+        this.notifications.create({
+          userId: admin.id,
+          type: NotificationType.MESSAGE,
+          title: `New message from ${storeName}`,
+          body: conversation.orderId
+            ? `New message regarding Order ${orderNumber}: ${preview}`
+            : preview,
+          ...(conversation.orderId ? { orderId: conversation.orderId } : {}),
+          conversationId: conversation.id,
+          messageId,
+        }),
+      ),
+    );
   }
 
   // ---------------------------------------------------------------------
   // ADMIN (router-level authorize('ADMIN'))
   // ---------------------------------------------------------------------
 
-  /**
-   * GET /admin/orders/:orderId/conversations
-   * All conversations for an order (there is one per seller) plus the list of
-   * APPROVED sellers on the order, so the admin UI can start a conversation.
-   */
   async listOrderConversations(adminUserId: string, orderId: string) {
     const { order, sellerIds } = await this.resolveOrderSellers(orderId);
 
@@ -179,11 +301,11 @@ export class MessageService {
     const conversations = await this.prisma.conversation.findMany({
       where: { orderId },
       include: {
-        seller: { select: { id: true, storeName: true } },
+        seller: { select: { id: true, storeName: true, userId: true } },
         messages: {
           orderBy: { createdAt: 'desc' },
           take: 1,
-          select: { id: true, body: true, senderUserId: true, createdAt: true },
+          select: { id: true, body: true, senderUserId: true, createdAt: true, attachments: true },
         },
       },
     });
@@ -192,24 +314,68 @@ export class MessageService {
 
     return {
       order: { id: order.id, orderNumber: order.orderNumber, status: order.status },
-      sellers,
-      conversations: conversations.map((c) => ({
-        id: c.id,
-        sellerId: c.sellerId,
-        seller: c.seller,
-        lastMessage: c.messages[0] || null,
-        unreadCount: unreadMap.get(c.id) || 0,
-      })),
+      sellers: sellers.map((s) => ({ id: s.id, storeName: s.storeName })),
+      conversations: conversations.map((c) => {
+        const last = c.messages[0] || null;
+        const fromSeller = last ? last.senderUserId === c.seller.userId : false;
+        return {
+          id: c.id,
+          sellerId: c.sellerId,
+          seller: { id: c.seller.id, storeName: c.seller.storeName },
+          lastMessage: this.lastMessagePreview(last, fromSeller),
+          unreadCount: unreadMap.get(c.id) || 0,
+        };
+      }),
     };
   }
 
-  /**
-   * POST /admin/orders/:orderId/conversations  { sellerId }
-   * Get-or-create the single conversation for an order+seller. The seller must
-   * be an APPROVED seller whose products appear in the order; the unique
-   * (orderId, sellerId) constraint guarantees no duplicate conversations even
-   * under concurrent requests.
-   */
+  /** GET /admin/conversations — all seller conversations (direct + order). */
+  async listAdminConversations(adminUserId: string, params: PaginationParams = {}) {
+    const page = Math.max(1, Math.floor(params.page || 1));
+    const limit = Math.min(100, Math.max(1, Math.floor(params.limit || 50)));
+    const skip = (page - 1) * limit;
+
+    const [conversations, total] = await Promise.all([
+      this.prisma.conversation.findMany({
+        orderBy: { updatedAt: 'desc' },
+        skip,
+        take: limit,
+        include: {
+          seller: { select: { id: true, storeName: true, userId: true } },
+          order: { select: { id: true, orderNumber: true, status: true } },
+          messages: {
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+            select: { id: true, body: true, senderUserId: true, createdAt: true, attachments: true },
+          },
+        },
+      }),
+      this.prisma.conversation.count(),
+    ]);
+
+    const unreadMap = await this.unreadCounts(conversations.map((c) => c.id), adminUserId);
+
+    return {
+      conversations: conversations.map((c) => {
+        const last = c.messages[0] || null;
+        const fromSeller = last ? last.senderUserId === c.seller.userId : false;
+        return {
+          id: c.id,
+          kind: c.orderId ? 'order' : 'direct',
+          orderId: c.orderId,
+          orderNumber: c.order?.orderNumber ?? null,
+          orderStatus: c.order?.status ?? null,
+          subject: c.subject ?? null,
+          seller: { id: c.seller.id, storeName: c.seller.storeName },
+          updatedAt: c.updatedAt,
+          lastMessage: this.lastMessagePreview(last, fromSeller),
+          unreadCount: unreadMap.get(c.id) || 0,
+        };
+      }),
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    };
+  }
+
   async getOrCreateConversation(orderId: string, sellerId: string) {
     const { sellerIds } = await this.resolveOrderSellers(orderId);
     if (!sellerIds.includes(sellerId)) {
@@ -238,7 +404,6 @@ export class MessageService {
       const created = await this.prisma.conversation.create({ data: { orderId, sellerId } });
       return this.conversationBundle(created);
     } catch (err: any) {
-      // Unique-constraint race: another request created it first.
       if (err && err.code === 'P2002') {
         const createdElsewhere = await this.prisma.conversation.findUnique({
           where: { orderId_sellerId: { orderId, sellerId } },
@@ -251,7 +416,6 @@ export class MessageService {
     }
   }
 
-  /** GET /admin/conversations/:id/messages — admins may view any conversation. */
   async getAdminConversationMessages(adminUserId: string, conversationId: string) {
     const conversation = await this.prisma.conversation.findUnique({ where: { id: conversationId } });
     if (!conversation) {
@@ -261,16 +425,17 @@ export class MessageService {
       where: { conversationId },
       orderBy: { createdAt: 'asc' },
     });
-    const enriched = await this.enrichMessages(conversation, messages);
+    const enriched = await this.enrichMessages(conversation, messages, adminUserId);
     return {
       ...enriched,
       unreadCount: (await this.unreadCounts([conversation.id], adminUserId)).get(conversation.id) || 0,
     };
   }
 
-  /** POST /admin/conversations/:id/messages  { body } — send + notify the seller. */
-  async sendAdminMessage(adminUserId: string, conversationId: string, body: string) {
-    const trimmed = this.assertBody(body);
+  async sendAdminMessage(adminUserId: string, conversationId: string, payload: string | SendMessageInput) {
+    const input = this.normalizeInput(payload);
+    const files = this.assertFiles(input.files);
+    const body = this.assertBody(input.body, files.length > 0);
     const conversation = await this.prisma.conversation.findUnique({
       where: { id: conversationId },
       include: { order: { select: { orderNumber: true } }, seller: { select: { userId: true, storeName: true } } },
@@ -279,32 +444,41 @@ export class MessageService {
       throw new NotFoundError('Conversation not found.');
     }
 
+    const attachments = await this.storeAttachments(conversationId, files);
     const message = await this.prisma.message.create({
-      data: { conversationId, senderUserId: adminUserId, body: trimmed },
+      data: this.messageData(conversationId, adminUserId, body, attachments),
     });
+    await this.touchConversation(conversationId);
 
     await this.notifications.create({
       userId: conversation.seller.userId,
       type: NotificationType.MESSAGE,
       title: 'New message from Marcari23 Admin',
-      body: `New message regarding Order ${conversation.order.orderNumber}`,
-      orderId: conversation.orderId,
+      body: conversation.order
+        ? `New message regarding Order ${conversation.order.orderNumber}: ${this.notificationPreview(body, attachments)}`
+        : this.notificationPreview(body, attachments),
+      ...(conversation.orderId ? { orderId: conversation.orderId } : {}),
       conversationId,
       messageId: message.id,
     });
 
-    return message;
+    const enriched = await this.enrichMessages(conversation, [message], adminUserId);
+    return enriched.messages[0];
   }
 
-  /** PATCH /admin/conversations/:id/read — mark seller messages as read. */
   async markAdminConversationRead(adminUserId: string, conversationId: string) {
     const conversation = await this.prisma.conversation.findUnique({ where: { id: conversationId } });
     if (!conversation) {
       throw new NotFoundError('Conversation not found.');
     }
+    const now = new Date();
     const result = await this.prisma.message.updateMany({
       where: { conversationId, senderUserId: { not: adminUserId }, readAt: null },
-      data: { readAt: new Date() },
+      data: { readAt: now },
+    });
+    await this.prisma.notification.updateMany({
+      where: { userId: adminUserId, type: NotificationType.MESSAGE, conversationId, readAt: null },
+      data: { readAt: now },
     });
     return { updated: result.count };
   }
@@ -317,7 +491,71 @@ export class MessageService {
     return this.sellerAuth.requireApprovedSeller(userId);
   }
 
-  /** GET /seller/conversations — the caller's own conversations with unread counts. */
+  /**
+   * Seller initiates a direct conversation with Marcari23 admin or starts an
+   * order conversation on one of their own orders, sending the first message.
+   */
+  async sellerStartConversation(userId: string, input: StartConversationInput) {
+    const files = this.assertFiles(input.files);
+    const body = this.assertBody(input.body, files.length > 0);
+    const profile = await this.requireSellerProfile(userId);
+    const subject = typeof input.subject === 'string' ? input.subject.trim().slice(0, 120) || null : null;
+
+    let conversation: { id: string; orderId: string | null; sellerId: string; subject: string | null };
+    let orderNumber: string | null = null;
+
+    if (input.orderId) {
+      const { order, sellerIds } = await this.resolveOrderSellers(input.orderId);
+      if (!sellerIds.includes(profile.id)) {
+        throw new ForbiddenError('This order does not contain products from your store.');
+      }
+      orderNumber = order.orderNumber;
+      const existing = await this.prisma.conversation.findUnique({
+        where: { orderId_sellerId: { orderId: input.orderId, sellerId: profile.id } },
+      });
+      conversation = existing || await this.prisma.conversation.create({
+        data: { orderId: input.orderId, sellerId: profile.id },
+      });
+    } else {
+      conversation = await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`direct-conversation:${profile.id}`}))`;
+        const existing = await tx.conversation.findFirst({
+          where: { sellerId: profile.id, orderId: null },
+        });
+        if (existing) return existing;
+        return tx.conversation.create({
+          data: { sellerId: profile.id, subject: subject || 'General inquiry' },
+        });
+      });
+    }
+
+    const attachments = await this.storeAttachments(conversation.id, files);
+    const message = await this.prisma.message.create({
+      data: this.messageData(conversation.id, userId, body, attachments),
+    });
+
+    const [full] = await Promise.all([
+      this.prisma.conversation.findUniqueOrThrow({
+        where: { id: conversation.id },
+        include: { messages: { orderBy: { createdAt: 'asc' } } },
+      }),
+      this.touchConversation(conversation.id),
+      this.notifyAdmins(
+        conversation,
+        profile.storeName,
+        this.notificationPreview(body, attachments),
+        message.id,
+        orderNumber,
+      ),
+    ]);
+    const enriched = await this.enrichMessages(full, full.messages, userId);
+    return {
+      ...enriched,
+      message,
+      unreadCount: 0,
+    };
+  }
+
   async listSellerConversations(userId: string, params: PaginationParams = {}) {
     const profile = await this.requireSellerProfile(userId);
     const page = Math.max(1, Math.floor(params.page || 1));
@@ -335,7 +573,7 @@ export class MessageService {
           messages: {
             orderBy: { createdAt: 'desc' },
             take: 1,
-            select: { id: true, body: true, senderUserId: true, sender: { select: { role: true } }, createdAt: true },
+            select: { id: true, body: true, senderUserId: true, createdAt: true, attachments: true },
           },
         },
       }),
@@ -349,18 +587,13 @@ export class MessageService {
         const last = c.messages[0] || null;
         return {
           id: c.id,
+          kind: c.orderId ? 'order' : 'direct',
           orderId: c.orderId,
-          orderNumber: c.order.orderNumber,
-          orderStatus: c.order.status,
+          orderNumber: c.order?.orderNumber ?? null,
+          orderStatus: c.order?.status ?? null,
+          subject: c.subject ?? null,
           updatedAt: c.updatedAt,
-          lastMessage: last
-            ? {
-                id: last.id,
-                body: last.body,
-                fromSeller: last.sender.role !== 'ADMIN',
-                createdAt: last.createdAt,
-              }
-            : null,
+          lastMessage: this.lastMessagePreview(last, last ? last.senderUserId !== profile.userId : false),
           unreadCount: unreadMap.get(c.id) || 0,
         };
       }),
@@ -373,7 +606,6 @@ export class MessageService {
     };
   }
 
-  /** GET /seller/conversations/:id/messages — owner-only thread. */
   async getSellerConversationMessages(userId: string, conversationId: string) {
     const profile = await this.requireSellerProfile(userId);
     const conversation = await this.prisma.conversation.findFirst({
@@ -386,16 +618,17 @@ export class MessageService {
       where: { conversationId },
       orderBy: { createdAt: 'asc' },
     });
-    const enriched = await this.enrichMessages(conversation, messages);
+    const enriched = await this.enrichMessages(conversation, messages, userId);
     return {
       ...enriched,
       unreadCount: (await this.unreadCounts([conversation.id], userId)).get(conversation.id) || 0,
     };
   }
 
-  /** POST /seller/conversations/:id/messages  { body } — reply + notify every admin. */
-  async sendSellerReply(userId: string, conversationId: string, body: string) {
-    const trimmed = this.assertBody(body);
+  async sendSellerReply(userId: string, conversationId: string, payload: string | SendMessageInput) {
+    const input = this.normalizeInput(payload);
+    const files = this.assertFiles(input.files);
+    const body = this.assertBody(input.body, files.length > 0);
     const profile = await this.requireSellerProfile(userId);
     const conversation = await this.prisma.conversation.findFirst({
       where: { id: conversationId, sellerId: profile.id },
@@ -405,34 +638,24 @@ export class MessageService {
       throw new NotFoundError('Conversation not found.');
     }
 
+    const attachments = await this.storeAttachments(conversationId, files);
     const message = await this.prisma.message.create({
-      data: { conversationId, senderUserId: userId, body: trimmed },
+      data: this.messageData(conversationId, userId, body, attachments),
     });
+    await this.touchConversation(conversationId);
 
-    const admins = await this.prisma.user.findMany({
-      where: { role: 'ADMIN' },
-      select: { id: true },
-    });
-    // Fan out concurrently: each admin is an independent insert, so awaiting
-    // them one at a time just serialises the seller's send latency.
-    await Promise.all(
-      admins.map((admin) =>
-        this.notifications.create({
-          userId: admin.id,
-          type: NotificationType.MESSAGE,
-          title: `New message from ${profile.storeName}`,
-          body: `New message regarding Order ${conversation.order.orderNumber}`,
-          orderId: conversation.orderId,
-          conversationId,
-          messageId: message.id,
-        }),
-      ),
+    await this.notifyAdmins(
+      conversation,
+      profile.storeName,
+      this.notificationPreview(body, attachments),
+      message.id,
+      conversation.order?.orderNumber,
     );
 
-    return message;
+    const enriched = await this.enrichMessages(conversation, [message], userId);
+    return enriched.messages[0];
   }
 
-  /** PATCH /seller/conversations/:id/read — mark admin messages as read. */
   async markSellerConversationRead(userId: string, conversationId: string) {
     const profile = await this.requireSellerProfile(userId);
     const conversation = await this.prisma.conversation.findFirst({
@@ -447,23 +670,57 @@ export class MessageService {
       data: { readAt: now },
     });
 
-    // Opening a conversation is also the "I have seen this" gesture for the
-    // MESSAGE notifications that point at it. Without this, an admin→seller
-    // message leaves the bell badge lit even after the seller reads the thread.
-    // Scoped to this userId AND this conversationId, so it can never mark
-    // another recipient's notifications, or unrelated conversations of this
-    // seller's, as read.
-    const notifications = await this.prisma.notification.updateMany({
-      where: {
-        userId,
-        type: NotificationType.MESSAGE,
-        supportConversationId: conversationId,
-        readAt: null,
-      },
-      data: { readAt: now },
-    });
+    const [byConversation, bySupportConversation] = await Promise.all([
+      this.prisma.notification.updateMany({
+        where: { userId, type: NotificationType.MESSAGE, conversationId, readAt: null },
+        data: { readAt: now },
+      }),
+      this.prisma.notification.updateMany({
+        where: { userId, type: NotificationType.MESSAGE, supportConversationId: conversationId, readAt: null },
+        data: { readAt: now },
+      }),
+    ]);
 
-    return { updated: result.count, notificationsUpdated: notifications.count };
+    return {
+      updated: result.count,
+      notificationsUpdated: byConversation.count + bySupportConversation.count,
+    };
+  }
+
+  async authorizeAttachmentAccess(userId: string, role: string, conversationId: string, attachmentId: string) {
+    let conversation: { id: string; sellerId: string } | null;
+    if (role === 'ADMIN') {
+      conversation = await this.prisma.conversation.findUnique({
+        where: { id: conversationId },
+        select: { id: true, sellerId: true },
+      });
+    } else {
+      const profile = await this.requireSellerProfile(userId);
+      conversation = await this.prisma.conversation.findFirst({
+        where: { id: conversationId, sellerId: profile.id },
+        select: { id: true, sellerId: true },
+      });
+    }
+    if (!conversation) {
+      throw new NotFoundError('Conversation not found.');
+    }
+
+    const messages = await this.prisma.message.findMany({
+      where: { conversationId, attachments: { not: Prisma.JsonNull } },
+      select: { attachments: true },
+    });
+    for (const message of messages) {
+      const parsed = this.formatAttachments(conversationId, message.attachments);
+      const match = parsed.find((a) => a.id === attachmentId);
+      if (match) {
+        const raw = Array.isArray(message.attachments)
+          ? (message.attachments as unknown as StoredMessageAttachment[]).find((a) => a?.id === attachmentId)
+          : undefined;
+        if (!raw) throw new NotFoundError('Attachment not found.');
+        return raw;
+      }
+    }
+    throw new NotFoundError('Attachment not found.');
   }
 }
 

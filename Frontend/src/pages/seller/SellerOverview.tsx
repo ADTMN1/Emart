@@ -17,7 +17,7 @@ import {
 import { Card, CardContent } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Skeleton } from '@/components/ui/States';
-import { api, sellerProductApi, messageApi } from '@/lib/api';
+import { api, sellerProductApi, messageApi, type SellerConversationSummary } from '@/lib/api';
 import { formatRelativeTime } from '@/components/admin/AdminNotificationBell';
 import { cn, formatCurrency } from '@/lib/utils';
 import type { SellerCenterOutlet } from '@/components/seller/SellerLayout';
@@ -29,14 +29,6 @@ interface OverviewProduct {
   stock: number;
   isAvailable: boolean;
   category: { id: string; name: string } | null;
-}
-
-interface RecentConversation {
-  id: string;
-  orderNumber: string;
-  updatedAt: string;
-  unreadCount: number;
-  lastMessage: { id: string; body: string } | null;
 }
 
 const kpiSkeleton = (
@@ -65,7 +57,7 @@ export const SellerOverview: React.FC = () => {
 
   const [products, setProducts] = React.useState<OverviewProduct[]>([]);
   const [totalProducts, setTotalProducts] = React.useState<number | null>(null);
-  const [conversations, setConversations] = React.useState<RecentConversation[]>([]);
+  const [conversations, setConversations] = React.useState<SellerConversationSummary[]>([]);
   const [unreadMessages, setUnreadMessages] = React.useState<number>(0);
   const [walletBalance, setWalletBalance] = React.useState<number | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -319,9 +311,18 @@ export const SellerOverview: React.FC = () => {
             </div>
 
             {conversations.length === 0 ? (
-              <p className="py-10 text-center text-sm text-muted-foreground">
-                No conversations yet. When a customer messages you, it will appear here.
-              </p>
+              <div className="py-10 text-center">
+                <p className="text-sm text-muted-foreground">
+                  No conversations yet. Start a chat with Marcari23 management from the Messages page.
+                </p>
+                <Link
+                  to="/seller/messages"
+                  className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+                >
+                  New chat
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
             ) : (
               <div className="divide-y divide-border/60">
                 {conversations.map((c) => (
@@ -332,14 +333,18 @@ export const SellerOverview: React.FC = () => {
                       </span>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <p className="truncate text-sm font-medium text-foreground">Order {c.orderNumber}</p>
+                          <p className="truncate text-sm font-medium text-foreground">
+                            {c.kind === 'direct' ? c.subject || 'Marcari23 Admin' : `Order ${c.orderNumber}`}
+                          </p>
                           {c.unreadCount > 0 && (
                             <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-bold text-white">
                               {c.unreadCount}
                             </span>
                           )}
                         </div>
-                        <p className="truncate text-xs text-muted-foreground">{c.lastMessage?.body}</p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {c.lastMessage?.preview || c.lastMessage?.body || 'No messages yet'}
+                        </p>
                       </div>
                     </div>
                     <span className="shrink-0 text-[10px] text-muted-foreground">{formatRelativeTime(c.updatedAt)}</span>

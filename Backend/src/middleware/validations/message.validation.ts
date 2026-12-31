@@ -1,22 +1,15 @@
 import { body } from 'express-validator';
 import { MESSAGE_MAX_LENGTH } from '../../services/message.service';
 
-/**
- * Messaging payloads (Phase 7). Body is trimmed, must be non-empty, and is
- * capped for safety — user input is stored as plain text and rendered as text
- * by the frontend, so no HTML/script reaches the DOM as markup.
- */
 export const sendMessageValidation = [
   body('body')
-    .exists({ checkFalsy: true })
-    .withMessage('Message is required.')
-    .bail()
+    .optional({ nullable: true })
     .isString()
     .withMessage('Message must be a string.')
     .bail()
-    .customSanitizer((value: string) => value.trim())
-    .isLength({ min: 1, max: MESSAGE_MAX_LENGTH })
-    .withMessage(`Message must be between 1 and ${MESSAGE_MAX_LENGTH} characters.`),
+    .customSanitizer((value: string) => (typeof value === 'string' ? value.trim() : ''))
+    .isLength({ max: MESSAGE_MAX_LENGTH })
+    .withMessage(`Message must be at most ${MESSAGE_MAX_LENGTH} characters.`),
 ];
 
 export const createConversationValidation = [
@@ -26,4 +19,19 @@ export const createConversationValidation = [
     .bail()
     .isString()
     .withMessage('Seller ID must be a string.'),
+];
+
+export const startSellerConversationValidation = [
+  body('orderId')
+    .optional({ nullable: true })
+    .isString()
+    .withMessage('Order ID must be a string.'),
+  body('subject')
+    .optional({ nullable: true })
+    .isString()
+    .withMessage('Subject must be a string.')
+    .bail()
+    .isLength({ max: 120 })
+    .withMessage('Subject must be at most 120 characters.'),
+  ...sendMessageValidation,
 ];

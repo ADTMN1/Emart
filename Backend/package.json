@@ -8,7 +8,7 @@
     "build": "tsc",
     "test:import": "tsx --test src/services/import/*.test.ts src/controllers/product-import.controller.test.ts",
     "test:cj": "tsx --test src/services/suppliers/cj/*.test.ts",
-    "test:storage": "STORAGE_ROOT=/tmp/emart-storage-test STORAGE_PUBLIC_BASE_URL=https://cdn.emart.test tsx --test --test-concurrency=1 src/config/storage.test.ts src/services/local-file-storage.service.test.ts src/services/product-image-storage.service.test.ts src/services/seller-shop-media-storage.service.test.ts src/services/seller-document-storage.service.test.ts",
+    "test:storage": "STORAGE_ROOT=/tmp/emart-storage-test STORAGE_PUBLIC_BASE_URL=https://cdn.emart.test tsx --test --test-concurrency=1 src/config/storage.test.ts src/services/local-file-storage.service.test.ts src/services/product-image-storage.service.test.ts src/services/seller-shop-media-storage.service.test.ts src/services/seller-document-storage.service.test.ts src/services/message-attachment-storage.service.test.ts",
     "start": "node dist/server.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",

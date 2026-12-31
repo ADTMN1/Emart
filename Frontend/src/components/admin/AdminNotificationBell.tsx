@@ -24,7 +24,10 @@ export const notificationTargetPath = (n: NotificationItem): string | null => {
   if (n.type === 'SUPPORT_MESSAGE' && n.supportConversationId) {
     return `/admin/support?conversationId=${encodeURIComponent(n.supportConversationId)}`;
   }
-  if (n.conversationId && n.orderId) return `/admin/orders/${n.orderId}/messages`;
+  if (n.conversationId && n.orderId) {
+    return `/admin/orders/${n.orderId}/messages?conversationId=${encodeURIComponent(n.conversationId)}`;
+  }
+  if (n.conversationId) return `/admin/messages?conversationId=${encodeURIComponent(n.conversationId)}`;
   if (n.orderId) return `/admin/orders/${n.orderId}`;
   return null;
 };

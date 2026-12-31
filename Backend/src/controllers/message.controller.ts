@@ -1,6 +1,7 @@
 import { Response, NextFunction } from 'express';
 import { AuthRequest } from '../types';
 import messageService from '../services/message.service';
+import messageAttachmentStorage from '../services/message-attachment-storage.service';
 import { NotificationType, OrderRequestStatus } from '../services/notification.service';
 import profitTierService from '../services/profit-tier.service';
 import { sendSuccess, sendError } from '../utils/response';
@@ -140,9 +141,24 @@ class MessageController {
     }
   }
 
+  async listAdminConversations(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await messageService.listAdminConversations(req.user!.id, {
+        page: req.query.page ? parseInt(req.query.page as string, 10) : undefined,
+        limit: req.query.limit ? parseInt(req.query.limit as string, 10) : undefined,
+      });
+      return sendSuccess(res, data, 'Conversations retrieved successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async sendAdminMessage(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const message = await messageService.sendAdminMessage(req.user!.id, req.params.id, req.body.body);
+      const message = await messageService.sendAdminMessage(req.user!.id, req.params.id, {
+        body: req.body.body,
+        files: (req.files as Express.Multer.File[]) || [],
+      });
       return sendSuccess(res, message, 'Message sent successfully', 201);
     } catch (error) {
       next(error);
@@ -183,10 +199,50 @@ class MessageController {
     }
   }
 
+  async sellerStartConversation(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const thread = await messageService.sellerStartConversation(req.user!.id, {
+        orderId: req.body.orderId,
+        subject: req.body.subject,
+        body: req.body.body,
+        files: (req.files as Express.Multer.File[]) || [],
+      });
+      return sendSuccess(res, thread, 'Conversation started successfully', 201);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async sendSellerReply(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const message = await messageService.sendSellerReply(req.user!.id, req.params.id, req.body.body);
+      const message = await messageService.sendSellerReply(req.user!.id, req.params.id, {
+        body: req.body.body,
+        files: (req.files as Express.Multer.File[]) || [],
+      });
       return sendSuccess(res, message, 'Message sent successfully', 201);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async downloadAttachment(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const attachment = await messageService.authorizeAttachmentAccess(
+        req.user!.id,
+        req.user!.role,
+        req.params.conversationId,
+        req.params.attachmentId,
+      );
+      const file = await messageAttachmentStorage.open(attachment);
+      res.setHeader('Content-Type', file.mime);
+      res.setHeader('Content-Length', String(file.size));
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader(
+        'Content-Disposition',
+        `${file.inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.filename)}`,
+      );
+      file.stream.on('error', next);
+      file.stream.pipe(res);
     } catch (error) {
       next(error);
     }

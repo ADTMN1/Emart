@@ -32,12 +32,17 @@ test('every namespace resolves to its own directory under the storage root', () 
     namespaceDir(STORAGE_NAMESPACE.sellerDocuments),
     path.join(storageConfig.root, 'seller-documents'),
   );
+  assert.equal(
+    namespaceDir(STORAGE_NAMESPACE.messageAttachments),
+    path.join(storageConfig.root, 'message-attachments'),
+  );
 });
 
-test('only products and shop-media are public; seller documents are private', () => {
+test('only products and shop-media are public; seller documents and message attachments are private', () => {
   assert.deepEqual([...PUBLIC_STORAGE_NAMESPACES].sort(), ['products', 'shop-media']);
-  assert.deepEqual([...PRIVATE_STORAGE_NAMESPACES], ['seller-documents']);
+  assert.deepEqual([...PRIVATE_STORAGE_NAMESPACES].sort(), ['message-attachments', 'seller-documents']);
   assert.equal(isPrivateNamespace(STORAGE_NAMESPACE.sellerDocuments), true);
+  assert.equal(isPrivateNamespace(STORAGE_NAMESPACE.messageAttachments), true);
   assert.equal(isPrivateNamespace(STORAGE_NAMESPACE.products), false);
   assert.equal(isPrivateNamespace(STORAGE_NAMESPACE.shopMedia), false);
 });
@@ -106,6 +111,10 @@ test('public URLs are built from configuration, not hardcoded', () => {
 test('a private namespace can never produce a public URL', () => {
   assert.throws(
     () => publicFileUrl(STORAGE_NAMESPACE.sellerDocuments, 'user-1/1-id.jpg'),
+    /private/,
+  );
+  assert.throws(
+    () => publicFileUrl(STORAGE_NAMESPACE.messageAttachments, 'conv-1/1-file.pdf'),
     /private/,
   );
 });

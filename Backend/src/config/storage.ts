@@ -33,6 +33,7 @@ export const STORAGE_NAMESPACE = {
   shopMedia: 'shop-media',
   /** Seller identity documents — private, never served publicly. */
   sellerDocuments: 'seller-documents',
+  messageAttachments: 'message-attachments',
 } as const;
 
 export type StorageNamespace = (typeof STORAGE_NAMESPACE)[keyof typeof STORAGE_NAMESPACE];
@@ -46,6 +47,7 @@ export const PUBLIC_STORAGE_NAMESPACES: readonly StorageNamespace[] = [
 /** Namespaces that must never be served statically. */
 export const PRIVATE_STORAGE_NAMESPACES: readonly StorageNamespace[] = [
   STORAGE_NAMESPACE.sellerDocuments,
+  STORAGE_NAMESPACE.messageAttachments,
 ];
 
 /** Owner-only on disk — the app user is the only account that may read these. */

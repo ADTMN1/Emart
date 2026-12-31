@@ -49,6 +49,10 @@ function makeApp() {
         if (row.orderId !== orderId || row.sellerId !== sellerId) return false;
         continue;
       }
+      if (value === null) {
+        if ((row[key] ?? null) !== null) return false;
+        continue;
+      }
       if (value && typeof value === 'object') {
         if ('in' in value) {
           if (!(value as any).in.includes(row[key])) return false;
@@ -56,10 +60,6 @@ function makeApp() {
         }
         if ('not' in value) {
           if (row[key] === (value as any).not) return false;
-          continue;
-        }
-        if (value === null) {
-          if (row[key] !== null) return false;
           continue;
         }
       }
@@ -83,6 +83,7 @@ function makeApp() {
         senderUserId: m.senderUserId,
         sender: { role: users.find((u) => u.id === m.senderUserId)?.role || 'CUSTOMER' },
         createdAt: m.createdAt,
+        attachments: m.attachments ?? null,
       })),
       order: order ? { id: order.id, orderNumber: order.orderNumber, status: order.status } : null,
     };
@@ -131,6 +132,21 @@ function makeApp() {
         const found = conversations.find((c) => matches(c, where));
         return found ? withIncludes(found) : null;
       },
+      findUniqueOrThrow: async ({ where, include }: any) => {
+        const found = conversations.find((c) => c.id === where.id);
+        if (!found) throw new NotFoundError('Conversation not found.');
+        const row = withIncludes(found);
+        if (include?.messages) {
+          row.messages = messages
+            .filter((m) => m.conversationId === found.id)
+            .sort((a, b) => a.createdAt - b.createdAt)
+            .map((m) => ({
+              ...m,
+              sender: { role: users.find((u) => u.id === m.senderUserId)?.role || 'CUSTOMER' },
+            }));
+        }
+        return row;
+      },
       findMany: async ({ where, skip = 0, take }: any) => {
         let rows = conversations.filter((c) => matches(c, where)).map(buildConversationRow);
         rows = rows.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -138,8 +154,17 @@ function makeApp() {
         return rows;
       },
       create: async ({ data }: any) => {
-        const row = { id: `c${nextId++}`, ...data, createdAt: new Date(), updatedAt: new Date() };
+        const id = `c${nextId++}`;
+        const row = { id, ...data, createdAt: new Date(Date.now() + nextId), updatedAt: new Date(Date.now() + nextId) };
         conversations.push(row);
+        return row;
+      },
+      update: async ({ where, data }: any) => {
+        const row = conversations.find((c) => c.id === where.id);
+        Object.assign(row, data);
+        if (data.updatedAt instanceof Date) {
+          row.updatedAt = new Date(Math.max(data.updatedAt.getTime(), row.updatedAt.getTime() + 1));
+        }
         return row;
       },
       count: async ({ where }: any) => conversations.filter((c) => matches(c, where)).length,
@@ -151,7 +176,8 @@ function makeApp() {
         return rows;
       },
       create: async ({ data }: any) => {
-        const row = { id: `m${nextId++}`, createdAt: new Date(), readAt: null, ...data };
+        const id = `m${nextId++}`;
+        const row = { id, createdAt: new Date(Date.now() + nextId), readAt: null, ...data };
         messages.push(row);
         return row;
       },
@@ -198,6 +224,8 @@ function makeApp() {
         return [];
       },
     },
+    $transaction: async (fn: (tx: any) => Promise<any>) => fn(fixture.prisma),
+    $executeRaw: async () => 0,
   };
 
   const sellerAuth = {
@@ -238,7 +266,7 @@ function makeApp() {
         conversations.push({ createdAt: new Date(), updatedAt: new Date(), ...c });
       },
       message(m: any) {
-        messages.push({ readAt: null, createdAt: new Date(), ...m });
+        messages.push({ readAt: null, createdAt: new Date(Date.now() + nextId++), ...m });
       },
       seller(profileId: string, userId: string, status = 'APPROVED') {
         return { profileId, userId, storeName: `Store ${profileId}`, status };
@@ -538,4 +566,103 @@ test('markSellerConversationRead: leaves ORDER_REQUEST notifications unread', as
   assert.equal(res.notificationsUpdated, 0, 'order requests are not conversation notifications');
   assert.equal(notifications[0].readAt, null, 'the pending request stays unread');
   assert.equal(notifications[0].requestStatus, 'PENDING', 'and stays PENDING');
+});
+
+test('sellerStartConversation: seller can contact admin directly and reuse the direct thread', async () => {
+  const app = makeApp();
+  const { seed, service, fixture } = app;
+  fixture.sellers.push(seed.seller('s1', 'seller-user-1'));
+  seed.profile({ id: 's1', userId: 'seller-user-1', storeName: 'ABC Store', status: 'APPROVED' });
+  seed.user({ id: 'admin1', role: 'ADMIN' });
+
+  const first = await service.sellerStartConversation('seller-user-1', {
+    subject: 'Question about payouts',
+    body: 'Hello, when are payouts processed?',
+  });
+  assert.equal(first.messages.length, 1);
+  assert.equal(first.messages[0].body, 'Hello, when are payouts processed?');
+  assert.equal(first.conversation.orderId ?? null, null);
+  assert.equal(first.conversation.subject, 'Question about payouts');
+  assert.equal(fixture.notifications.calls.length, 1);
+  assert.equal(fixture.notifications.calls[0].conversationId, first.conversation.id);
+  assert.equal(fixture.notifications.calls[0].orderId, undefined);
+
+  const second = await service.sellerStartConversation('seller-user-1', { body: 'Following up' });
+  assert.equal(second.conversation.id, first.conversation.id);
+  assert.equal(second.messages.length, 2);
+
+  const list = await service.listSellerConversations('seller-user-1');
+  assert.equal(list.conversations.length, 1);
+  assert.equal(list.conversations[0].kind, 'direct');
+  assert.equal(list.conversations[0].subject, 'Question about payouts');
+  assert.equal(list.conversations[0].lastMessage?.body, 'Following up');
+});
+
+test('sellerStartConversation: seller can start an order conversation on their own order only', async () => {
+  const app = makeApp();
+  const { seed, service, fixture } = app;
+  fixture.sellers.push(seed.seller('s1', 'seller-user-1'));
+  seed.profile({ id: 's1', userId: 'seller-user-1', storeName: 'ABC Store', status: 'APPROVED' });
+  seed.order({ id: 'o1', orderNumber: 'EM-10025', items: [{ product: { sellerId: 's1' } }] });
+  seed.order({ id: 'o2', orderNumber: 'EM-10026', items: [{ product: { sellerId: 's-other' } }] });
+  seed.user({ id: 'admin1', role: 'ADMIN' });
+
+  const thread = await service.sellerStartConversation('seller-user-1', {
+    orderId: 'o1',
+    body: 'Ready to ship',
+  });
+  assert.equal(thread.order?.orderNumber, 'EM-10025');
+  assert.equal(fixture.notifications.calls[0].orderId, 'o1');
+
+  await assert.rejects(
+    () => service.sellerStartConversation('seller-user-1', { orderId: 'o2', body: 'Hello' }),
+    ForbiddenError,
+  );
+});
+
+test('attachment-only messages are allowed and exposed as guarded URLs', async () => {
+  const app = makeApp();
+  const { seed, service, fixture } = app;
+  fixture.sellers.push(seed.seller('s1', 'seller-user-1'));
+  seed.profile({ id: 's1', userId: 'seller-user-1', storeName: 'ABC Store', status: 'APPROVED' });
+  seed.user({ id: 'admin1', role: 'ADMIN' });
+
+  const stubStorage = {
+    upload: async (_conversationId: string, file: Express.Multer.File) => ({
+      id: 'att-1',
+      name: file.originalname,
+      mime: file.mimetype,
+      size: file.buffer.length,
+      path: 'conv/att-1-file.pdf',
+    }),
+    remove: async () => undefined,
+    toResponse: (conversationId: string, a: any) => ({
+      id: a.id,
+      name: a.name,
+      mime: a.mime,
+      size: a.size,
+      url: `/conversations/${conversationId}/attachments/${a.id}`,
+    }),
+    downloadUrl: (conversationId: string, attachmentId: string) =>
+      `/conversations/${conversationId}/attachments/${attachmentId}`,
+  };
+  (service as any).attachments = stubStorage;
+
+  const file = {
+    originalname: 'invoice.pdf',
+    mimetype: 'application/pdf',
+    buffer: Buffer.from('%PDF-1.4'),
+  } as Express.Multer.File;
+
+  const thread = await service.sellerStartConversation('seller-user-1', { files: [file] });
+  assert.equal(thread.messages[0].body, '');
+  assert.equal(thread.messages[0].attachments.length, 1);
+  assert.equal(
+    thread.messages[0].attachments[0].url,
+    `/conversations/${thread.conversation.id}/attachments/att-1`,
+  );
+  assert.match(fixture.notifications.calls[0].body || '', /Sent an attachment: invoice.pdf/);
+
+  const list = await service.listSellerConversations('seller-user-1');
+  assert.equal(list.conversations[0].lastMessage?.attachmentCount, 1);
 });

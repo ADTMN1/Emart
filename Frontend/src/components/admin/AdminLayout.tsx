@@ -22,6 +22,7 @@ import {
   Headphones,
   CreditCard,
   Percent,
+  MessageSquare,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { ContentLoader } from '@/components/ui/ContentLoader';
@@ -44,6 +45,7 @@ const navItems: NavItem[] = [
   { name: 'Shipping', path: '/admin/shipping', icon: Truck },
   { name: 'Customers', path: '/admin/customers', icon: Users },
   { name: 'Support', path: '/admin/support', icon: Headphones },
+  { name: 'Seller Messages', path: '/admin/messages', icon: MessageSquare },
   { name: 'Seller Applications', path: '/admin/sellers', icon: Store },
   { name: 'Seller Accounts', path: '/admin/seller-accounts', icon: WalletCards },
   { name: 'Loan Requests', path: '/admin/loans', icon: CreditCard },

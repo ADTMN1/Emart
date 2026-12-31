@@ -23,7 +23,11 @@ import {
   sellerProductIdParam,
   listSellerProductsValidation,
 } from '../middleware/validations/seller-product.validation';
-import { sendMessageValidation } from '../middleware/validations/message.validation';
+import {
+  sendMessageValidation,
+  startSellerConversationValidation,
+} from '../middleware/validations/message.validation';
+import { uploadMessageAttachments } from '../middleware/upload';
 
 const router = Router();
 
@@ -146,12 +150,20 @@ sellerConversationRouter.get(
   '/conversations',
   messageController.listMyConversations.bind(messageController),
 );
+sellerConversationRouter.post(
+  '/conversations',
+  uploadMessageAttachments,
+  startSellerConversationValidation,
+  validate,
+  messageController.sellerStartConversation.bind(messageController),
+);
 sellerConversationRouter.get(
   '/conversations/:id/messages',
   messageController.getSellerMessages.bind(messageController),
 );
 sellerConversationRouter.post(
   '/conversations/:id/messages',
+  uploadMessageAttachments,
   sendMessageValidation,
   validate,
   messageController.sendSellerReply.bind(messageController),

@@ -37,9 +37,11 @@ test('ensureReady creates every namespace with the expected modes', async () => 
     assert.ok(fs.existsSync(dir), `${namespace} directory must exist`);
     assert.equal(fs.statSync(dir).mode & 0o777, 0o755);
   }
-  const privateDir = path.join(storageConfig.root, STORAGE_NAMESPACE.sellerDocuments);
-  assert.ok(fs.existsSync(privateDir));
-  assert.equal(fs.statSync(privateDir).mode & 0o777, 0o700);
+  for (const namespace of [STORAGE_NAMESPACE.sellerDocuments, STORAGE_NAMESPACE.messageAttachments]) {
+    const privateDir = path.join(storageConfig.root, namespace);
+    assert.ok(fs.existsSync(privateDir));
+    assert.equal(fs.statSync(privateDir).mode & 0o777, 0o700);
+  }
 });
 
 test('write/read round-trips the exact bytes and leaves no temp files', async () => {
