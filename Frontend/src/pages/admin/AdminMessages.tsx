@@ -22,6 +22,15 @@ import {
   type ThreadPayload,
 } from '@/lib/api';
 import { cn } from '@/lib/utils';
+import { useMessagePolling } from '@/lib/useMessagePolling';
+import {
+  applySentToSummaries,
+  normalizeActiveUnread,
+  sameSummaries,
+  sameThreadData,
+} from '@/lib/messageChat';
+
+const POLL_INTERVAL_MS = 4000;
 
 export const AdminMessages: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -39,29 +48,63 @@ export const AdminMessages: React.FC = () => {
   const [threadError, setThreadError] = React.useState<string | null>(null);
   const [refreshing, setRefreshing] = React.useState(false);
 
+  const query = searchParams.get('conversationId');
+  const selectedIdRef = React.useRef(selectedId);
+  const setSearchParamsRef = React.useRef(setSearchParams);
+
   React.useEffect(() => {
-    const q = searchParams.get('conversationId');
-    if (q && q !== selectedId) setSelectedId(q);
-  }, [searchParams, selectedId]);
+    selectedIdRef.current = selectedId;
+    setSearchParamsRef.current = setSearchParams;
+  }, [selectedId, setSearchParams]);
+
+  React.useEffect(() => {
+    if (query && query !== selectedId) setSelectedId(query);
+  }, [query, selectedId]);
+
+  const threadSeqRef = React.useRef(0);
+  const inboxPromiseRef = React.useRef<Promise<AdminConversationSummary[]> | null>(null);
+  const markingReadRef = React.useRef<Set<string>>(new Set());
 
   const loadConversations = React.useCallback(async (quiet = false) => {
-    if (!quiet) setLoading(true);
+    if (quiet && inboxPromiseRef.current) return inboxPromiseRef.current;
+    const task = (async () => {
+      if (!quiet) setLoading(true);
+      try {
+        const res = await messageApi.adminConversationInbox({ page: 1, limit: 100 });
+        const rawList = res.conversations || [];
+        const prevId = selectedIdRef.current;
+        const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+        const list = normalizeActiveUnread(rawList, prevId, visible);
+        setItems((prev) => (sameSummaries(prev, list) ? prev : list));
+        setPagination((prev) =>
+          prev &&
+          res.pagination &&
+          prev.page === res.pagination.page &&
+          prev.limit === res.pagination.limit &&
+          prev.total === res.pagination.total
+            ? prev
+            : res.pagination || null,
+        );
+        setError(null);
+        const nextId = prevId && rawList.some((c) => c.id === prevId) ? prevId : (list[0]?.id || null);
+        if (nextId !== prevId) {
+          selectedIdRef.current = nextId;
+          setSelectedId(nextId);
+          setSearchParamsRef.current(nextId ? { conversationId: nextId } : {}, { replace: true });
+        }
+        return list;
+      } catch (err: any) {
+        if (!quiet) setError(err.message || 'Failed to load conversations');
+        return [];
+      } finally {
+        if (!quiet) setLoading(false);
+      }
+    })();
+    inboxPromiseRef.current = task;
     try {
-      const res = await messageApi.adminConversationInbox({ page: 1, limit: 100 });
-      const list = res.conversations || [];
-      setItems(list);
-      setPagination(res.pagination || null);
-      setError(null);
-      setSelectedId((prev) => {
-        if (prev && list.some((c) => c.id === prev)) return prev;
-        return list[0]?.id || null;
-      });
-      return list;
-    } catch (err: any) {
-      if (!quiet) setError(err.message || 'Failed to load conversations');
-      return [];
+      return await task;
     } finally {
-      if (!quiet) setLoading(false);
+      if (inboxPromiseRef.current === task) inboxPromiseRef.current = null;
     }
   }, []);
 
@@ -69,62 +112,96 @@ export const AdminMessages: React.FC = () => {
     loadConversations();
   }, [loadConversations]);
 
-  const loadThread = React.useCallback(async (id: string, quiet = false) => {
-    if (!quiet) setThreadLoading(true);
+  const markReadAndSync = React.useCallback(async (id: string) => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (markingReadRef.current.has(id)) return;
+    markingReadRef.current.add(id);
     try {
-      const data = await messageApi.adminMessages(id);
-      setThread(data);
-      setThreadError(null);
-      return data;
-    } catch (err: any) {
-      if (!quiet) setThreadError(err.message || 'Failed to load conversation');
-      return null;
+      const res = await messageApi.adminMarkRead(id);
+      setItems((prev) =>
+        prev.some((c) => c.id === id && c.unreadCount > 0)
+          ? prev.map((c) => (c.id === id ? { ...c, unreadCount: 0 } : c))
+          : prev,
+      );
+      setThread((prev) =>
+        prev && prev.conversation.id === id && prev.unreadCount > 0
+          ? { ...prev, unreadCount: 0 }
+          : prev,
+      );
+      if (res.updated > 0) notificationsChanged();
+    } catch {
+      // Keep chat usable even if a read-receipt request fails transiently.
     } finally {
-      if (!quiet) setThreadLoading(false);
+      markingReadRef.current.delete(id);
     }
   }, []);
 
+  const loadThread = React.useCallback(
+    async (id: string, quiet = false) => {
+      const seq = ++threadSeqRef.current;
+      if (!quiet) {
+        setThreadLoading(true);
+        setThreadError(null);
+      }
+      try {
+        const data = await messageApi.adminMessages(id);
+        if (seq !== threadSeqRef.current || selectedIdRef.current !== id) return null;
+        setThread((prev) => (sameThreadData(prev, data) ? prev : data));
+        setThreadError(null);
+        if (data.unreadCount > 0) void markReadAndSync(id);
+        return data;
+      } catch (err: any) {
+        if (!quiet && seq === threadSeqRef.current) {
+          setThreadError(err.message || 'Failed to load conversation');
+        }
+        return null;
+      } finally {
+        if (!quiet && seq === threadSeqRef.current) setThreadLoading(false);
+      }
+    },
+    [markReadAndSync],
+  );
+
   React.useEffect(() => {
+    selectedIdRef.current = selectedId;
     if (!selectedId) {
+      threadSeqRef.current += 1;
       setThread(null);
+      setThreadError(null);
       return;
     }
-    setSearchParams({ conversationId: selectedId }, { replace: true });
-    loadThread(selectedId);
-    messageApi
-      .adminMarkRead(selectedId)
-      .then(() => {
-        setItems((prev) =>
-          prev.map((c) => (c.id === selectedId ? { ...c, unreadCount: 0 } : c)),
-        );
-        notificationsChanged();
-      })
-      .catch(() => undefined);
-  }, [selectedId, loadThread, setSearchParams]);
+    void loadThread(selectedId);
+    void markReadAndSync(selectedId);
+  }, [selectedId, loadThread, markReadAndSync]);
 
-  React.useEffect(() => {
-    if (!selectedId) return;
-    const timer = window.setInterval(() => {
-      loadThread(selectedId, true);
-      loadConversations(true);
-    }, 10000);
-    return () => window.clearInterval(timer);
-  }, [selectedId, loadThread, loadConversations]);
+  const refreshVisible = React.useCallback(async () => {
+    const id = selectedIdRef.current;
+    await Promise.all([
+      loadConversations(true),
+      id ? loadThread(id, true) : Promise.resolve(),
+    ]);
+  }, [loadConversations, loadThread]);
 
-  const handleSend = async (body: string, files?: File[]): Promise<ThreadMessage> => {
-    if (!selectedId) throw new Error('No conversation selected');
-    const sent = await messageApi.adminSendMessage(selectedId, body, files);
-    await loadThread(selectedId, true);
-    await loadConversations(true);
-    notificationsChanged();
-    return sent;
-  };
+  useMessagePolling(refreshVisible, POLL_INTERVAL_MS, true);
+
+  const handleSend = React.useCallback(
+    async (body: string, files?: File[]): Promise<ThreadMessage> => {
+      const convId = selectedId;
+      if (!convId) throw new Error('No conversation selected');
+      const sent = await messageApi.adminSendMessage(convId, body, files);
+      setItems((prev) => applySentToSummaries(prev, convId, sent, false));
+      if (selectedIdRef.current === convId) void loadThread(convId, true);
+      void loadConversations(true);
+      notificationsChanged();
+      return sent;
+    },
+    [selectedId, loadConversations, loadThread],
+  );
 
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      if (selectedId) await loadThread(selectedId, true);
-      await loadConversations(true);
+      await refreshVisible();
     } finally {
       setRefreshing(false);
     }
@@ -143,9 +220,10 @@ export const AdminMessages: React.FC = () => {
   });
 
   const selected = items.find((c) => c.id === selectedId) || null;
+  const activeThread = thread && thread.conversation.id === selectedId ? thread : null;
   const threadTitle = selected
     ? selected.seller.storeName
-    : thread?.seller?.storeName || 'Seller conversation';
+    : activeThread?.seller?.storeName || 'Seller conversation';
   const threadSubtitle = selected
     ? selected.kind === 'direct'
       ? selected.subject || 'Direct seller conversation'
@@ -222,7 +300,11 @@ export const AdminMessages: React.FC = () => {
                   <button
                     key={conv.id}
                     type="button"
-                    onClick={() => setSelectedId(conv.id)}
+                    onClick={() => {
+                      selectedIdRef.current = conv.id;
+                      setSelectedId(conv.id);
+                      setSearchParams({ conversationId: conv.id }, { replace: true });
+                    }}
                     className={cn(
                       'w-full text-left flex items-start gap-3 px-4 py-3.5 transition-colors',
                       active ? 'bg-primary/10' : 'hover:bg-muted/60',
@@ -280,23 +362,32 @@ export const AdminMessages: React.FC = () => {
         </div>
 
         <div className="min-w-0">
-          {selectedId && !threadError ? (
-            threadLoading && !thread ? (
-              <div className="flex items-center justify-center h-[520px] rounded-2xl border border-border bg-card">
-                <Loader2 className="h-7 w-7 animate-spin text-primary" />
-              </div>
-            ) : (
-              <MessageThread
-                key={selectedId}
-                messages={thread?.messages || []}
-                viewerRole="admin"
-                sendMessage={handleSend}
-                title={threadTitle}
-                subtitle={threadSubtitle}
-                onRefresh={handleRefresh}
-                refreshing={refreshing}
-              />
-            )
+          {selectedId && threadError ? (
+            <div className="flex flex-col items-center justify-center text-center h-[520px] rounded-2xl border border-border bg-card p-8">
+              <AlertCircle className="h-8 w-8 text-destructive mb-2" />
+              <p className="font-semibold">Could not load this conversation</p>
+              <p className="text-xs text-destructive mt-1">{threadError}</p>
+              <Button
+                className="mt-4"
+                variant="outline"
+                size="sm"
+                onClick={() => selectedIdRef.current && loadThread(selectedIdRef.current)}
+              >
+                Retry
+              </Button>
+            </div>
+          ) : selectedId ? (
+            <MessageThread
+              conversationKey={selectedId}
+              messages={activeThread?.messages || []}
+              loadingMessages={!activeThread}
+              viewerRole="admin"
+              sendMessage={handleSend}
+              title={threadTitle}
+              subtitle={threadSubtitle}
+              onRefresh={handleRefresh}
+              refreshing={refreshing}
+            />
           ) : (
             <div className="flex flex-col items-center justify-center text-center h-[520px] rounded-2xl border border-border bg-card p-8">
               <span className="h-16 w-16 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mb-4">
@@ -306,7 +397,6 @@ export const AdminMessages: React.FC = () => {
               <p className="text-sm text-muted-foreground mt-2 max-w-sm">
                 Choose a seller conversation from the inbox to reply, share images, or send files.
               </p>
-              {threadError && <p className="text-xs text-destructive mt-3">{threadError}</p>}
             </div>
           )}
         </div>

@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {
+  AlertCircle,
   Check,
   CheckCheck,
   Download,
@@ -16,16 +17,27 @@ import {
   Smile,
   X,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Maximize2,
   Image as ImageIcon,
 } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/utils';
-import { fetchAuthenticatedBlob, type MessageAttachment, type ThreadMessage } from '@/lib/api';
+import {
+  fetchAuthenticatedBlob,
+  type MessageAttachment,
+  type ThreadMessage,
+} from '@/lib/api';
+import { createOptimisticMessage, mergeVisibleMessages } from '@/lib/messageChat';
 
 interface MessageThreadProps {
   messages: ThreadMessage[];
   viewerRole: 'admin' | 'seller';
   sendMessage: (body: string, files?: File[]) => Promise<ThreadMessage>;
+  conversationKey?: string;
+  loadingMessages?: boolean;
   disabled?: boolean;
   title?: string;
   subtitle?: string;
@@ -33,10 +45,23 @@ interface MessageThreadProps {
   refreshing?: boolean;
 }
 
+interface PendingItem {
+  tempId: string;
+  body: string;
+  files: File[];
+  message: ThreadMessage;
+  failed: boolean;
+  error?: string;
+}
+
 const MESSAGE_MAX_LENGTH = 2000;
 const MAX_FILES = 5;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const EMOJIS = ['😊', '👍', '🙏', '✅', '📦', '📸', '📄', '💬', '🔥', '❤️', '🚚', '💰', '⏰', '❓', '🎉', '🤝'];
+const SCROLL_NEAR_BOTTOM_PX = 120;
+const EMPTY_FILES: File[] = [];
+const EMPTY_PENDING: PendingItem[] = [];
+const EMPTY_SENT: ThreadMessage[] = [];
 
 function formatTime(value: string) {
   return new Date(value).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
@@ -77,46 +102,104 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
   messages,
   viewerRole,
   sendMessage,
+  conversationKey,
+  loadingMessages = false,
   disabled = false,
   title,
   subtitle,
   onRefresh,
   refreshing = false,
 }) => {
-  const [draft, setDraft] = React.useState('');
-  const [staged, setStaged] = React.useState<File[]>([]);
-  const [sending, setSending] = React.useState(false);
+  const convKey = conversationKey || '__default__';
+
+  const [composerByConv, setComposerByConv] = React.useState<
+    Record<string, { draft: string; staged: File[] }>
+  >({});
+  const [pendingByConv, setPendingByConv] = React.useState<Record<string, PendingItem[]>>({});
+  const [localSentByConv, setLocalSentByConv] = React.useState<Record<string, ThreadMessage[]>>({});
   const [error, setError] = React.useState<string | null>(null);
   const [showEmojis, setShowEmojis] = React.useState(false);
   const [dragging, setDragging] = React.useState(false);
   const [blobUrls, setBlobUrls] = React.useState<Record<string, string>>({});
   const [loadingUrls, setLoadingUrls] = React.useState<Record<string, boolean>>({});
+  const [failedUrls, setFailedUrls] = React.useState<Record<string, boolean>>({});
+  const [retryTokens, setRetryTokens] = React.useState<Record<string, number>>({});
+  const [showScrollBottom, setShowScrollBottom] = React.useState(false);
+  const [activeImageId, setActiveImageId] = React.useState<string | null>(null);
 
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const emojiRef = React.useRef<HTMLDivElement>(null);
   const emojiButtonRef = React.useRef<HTMLButtonElement>(null);
-
-  React.useEffect(() => {
-    if (!showEmojis) return;
-    const handleClickOutside = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (
-        emojiRef.current && !emojiRef.current.contains(target) &&
-        emojiButtonRef.current && !emojiButtonRef.current.contains(target)
-      ) {
-        setShowEmojis(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [showEmojis]);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const ownedUrls = React.useRef<string[]>([]);
-  const [userScrolled, setUserScrolled] = React.useState(false);
-  const [showScrollBottom, setShowScrollBottom] = React.useState(false);
+  const tempBlobUrls = React.useRef<Set<string>>(new Set());
+  const userScrolledRef = React.useRef(false);
+  const forceScrollBottomRef = React.useRef(false);
+  const prevCountRef = React.useRef(0);
+  const prevLastIdRef = React.useRef<string | null>(null);
+  const queuesRef = React.useRef<Map<string, Promise<unknown>>>(new Map());
+  const tempCounterRef = React.useRef(0);
 
-  const SCROLL_NEAR_BOTTOM_PX = 120;
+  const composer = composerByConv[convKey];
+  const draft = composer?.draft ?? '';
+  const staged = composer?.staged ?? EMPTY_FILES;
+
+  const setDraft = React.useCallback(
+    (value: string | ((prev: string) => string)) => {
+      setComposerByConv((prev) => {
+        const current = prev[convKey];
+        const nextDraft = typeof value === 'function' ? value(current?.draft ?? '') : value;
+        if ((current?.draft ?? '') === nextDraft) return prev;
+        return {
+          ...prev,
+          [convKey]: { draft: nextDraft, staged: current?.staged ?? [] },
+        };
+      });
+    },
+    [convKey],
+  );
+
+  const setStaged = React.useCallback(
+    (value: File[] | ((prev: File[]) => File[])) => {
+      setComposerByConv((prev) => {
+        const current = prev[convKey];
+        const curFiles = current?.staged ?? [];
+        const nextFiles = typeof value === 'function' ? value(curFiles) : value;
+        if (curFiles === nextFiles) return prev;
+        return {
+          ...prev,
+          [convKey]: { draft: current?.draft ?? '', staged: nextFiles },
+        };
+      });
+    },
+    [convKey],
+  );
+
+  const pending = pendingByConv[convKey] || EMPTY_PENDING;
+  const localSent = localSentByConv[convKey] || EMPTY_SENT;
+
+  const pendingMap = React.useMemo(
+    () => new Map(pending.map((item) => [item.tempId, item])),
+    [pending],
+  );
+
+  const visibleMessages = React.useMemo(
+    () =>
+      mergeVisibleMessages(
+        messages,
+        localSent,
+        pending.map((item) => item.message),
+      ),
+    [messages, localSent, pending],
+  );
+
+  const scrollToBottom = React.useCallback(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+    userScrolledRef.current = false;
+    setShowScrollBottom(false);
+  }, []);
 
   const isNearBottom = () => {
     const el = scrollRef.current;
@@ -124,22 +207,34 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     return el.scrollHeight - el.scrollTop - el.clientHeight <= SCROLL_NEAR_BOTTOM_PX;
   };
 
-  const scrollToBottom = () => {
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-    setUserScrolled(false);
-    setShowScrollBottom(false);
-  };
-
-  const handleScroll = () => {
+  const handleScroll = React.useCallback(() => {
     const near = isNearBottom();
-    setUserScrolled(!near);
+    userScrolledRef.current = !near;
     setShowScrollBottom(!near);
-  };
+  }, []);
 
   React.useEffect(() => {
+    if (!showEmojis) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        emojiRef.current &&
+        !emojiRef.current.contains(target) &&
+        emojiButtonRef.current &&
+        !emojiButtonRef.current.contains(target)
+      ) {
+        setShowEmojis(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [showEmojis]);
+
+  React.useEffect(() => {
+    const tempSet = tempBlobUrls.current;
     return () => {
       for (const url of ownedUrls.current) URL.revokeObjectURL(url);
+      for (const url of tempSet) URL.revokeObjectURL(url);
     };
   }, []);
 
@@ -148,22 +243,161 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     if (!el) return;
     el.addEventListener('scroll', handleScroll, { passive: true });
     return () => el.removeEventListener('scroll', handleScroll);
+  }, [handleScroll]);
+
+  const lightboxImages = React.useMemo(() => {
+    const items: Array<{ attachment: MessageAttachment; objectUrl?: string; loading?: boolean; failed?: boolean }> = [];
+    for (const m of visibleMessages) {
+      for (const att of m.attachments || []) {
+        if (!isImage(att)) continue;
+        const isLocalBlob = att.url.startsWith('blob:');
+        const objectUrl = isLocalBlob ? att.url : blobUrls[att.url];
+        const failed = !objectUrl && !!failedUrls[att.url];
+        items.push({
+          attachment: att,
+          objectUrl,
+          loading: !objectUrl && !failed,
+          failed,
+        });
+      }
+    }
+    return items;
+  }, [visibleMessages, blobUrls, loadingUrls, failedUrls]);
+
+  const activeImageIndex = activeImageId
+    ? lightboxImages.findIndex((item) => item.attachment.id === activeImageId)
+    : -1;
+  const currentLightbox = activeImageIndex >= 0 ? lightboxImages[activeImageIndex] : null;
+  const lightboxOpen = currentLightbox !== null;
+
+  const closeLightbox = React.useCallback(() => {
+    setActiveImageId(null);
+    if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+      textareaRef.current?.focus();
+    }
   }, []);
 
+  const showPrevImage = React.useCallback(() => {
+    setActiveImageId((cur) => {
+      if (!cur || lightboxImages.length <= 1) return cur;
+      const idx = lightboxImages.findIndex((item) => item.attachment.id === cur);
+      if (idx === -1) return cur;
+      const nextIdx = idx === 0 ? lightboxImages.length - 1 : idx - 1;
+      return lightboxImages[nextIdx].attachment.id;
+    });
+  }, [lightboxImages]);
+
+  const showNextImage = React.useCallback(() => {
+    setActiveImageId((cur) => {
+      if (!cur || lightboxImages.length <= 1) return cur;
+      const idx = lightboxImages.findIndex((item) => item.attachment.id === cur);
+      if (idx === -1) return cur;
+      return lightboxImages[(idx + 1) % lightboxImages.length].attachment.id;
+    });
+  }, [lightboxImages]);
+
+  const downloadCurrentImage = () => {
+    if (!currentLightbox?.objectUrl) return;
+    const link = document.createElement('a');
+    link.href = currentLightbox.objectUrl;
+    link.download = currentLightbox.attachment.name || 'image';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
   React.useEffect(() => {
+    if (!lightboxOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeLightbox();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        showPrevImage();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        showNextImage();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [lightboxOpen, closeLightbox, showPrevImage, showNextImage]);
+
+  React.useLayoutEffect(() => {
+    setShowEmojis(false);
+    setError(null);
+    setDragging(false);
+    setActiveImageId(null);
+    userScrolledRef.current = false;
+    setShowScrollBottom(false);
+    prevCountRef.current = 0;
+    prevLastIdRef.current = null;
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+    if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+      textareaRef.current?.focus();
+    }
+  }, [convKey]);
+
+  React.useEffect(() => {
+    setLocalSentByConv((prev) => {
+      const list = prev[convKey];
+      if (!list || list.length === 0) return prev;
+      const present = new Set(messages.map((m) => m.id));
+      const remaining = list.filter((m) => !present.has(m.id));
+      if (remaining.length === list.length) return prev;
+      return { ...prev, [convKey]: remaining };
+    });
+  }, [messages, convKey]);
+
+  React.useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    if (!userScrolled || isNearBottom()) {
+    const last = visibleMessages[visibleMessages.length - 1];
+    const grew =
+      visibleMessages.length !== prevCountRef.current ||
+      (last?.id ?? null) !== prevLastIdRef.current;
+    prevCountRef.current = visibleMessages.length;
+    prevLastIdRef.current = last?.id ?? null;
+
+    if (forceScrollBottomRef.current) {
+      forceScrollBottomRef.current = false;
+      scrollToBottom();
+      return;
+    }
+    if (!grew) return;
+    if (!userScrolledRef.current || isNearBottom()) {
       el.scrollTop = el.scrollHeight;
       setShowScrollBottom(false);
     } else {
       setShowScrollBottom(true);
     }
-  }, [messages, userScrolled]);
+  }, [visibleMessages, scrollToBottom]);
+
+  React.useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
+  }, [draft]);
 
   const attachmentUrls = React.useMemo(
-    () => [...new Set(messages.flatMap((m) => (m.attachments || []).map((a) => a.url)))],
-    [messages],
+    () =>
+      [
+        ...new Set(
+          visibleMessages.flatMap((m) =>
+            (m.attachments || []).map((a) => a.url).filter((u) => !u.startsWith('blob:')),
+          ),
+        ),
+      ],
+    [visibleMessages],
   );
 
   const fetchedUrls = React.useRef(new Set<string>());
@@ -178,15 +412,42 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
           const objectUrl = URL.createObjectURL(blob);
           ownedUrls.current.push(objectUrl);
           setBlobUrls((prev) => ({ ...prev, [url]: objectUrl }));
+          setFailedUrls((prev) => {
+            if (!prev[url]) return prev;
+            const next = { ...prev };
+            delete next[url];
+            return next;
+          });
         })
         .catch(() => {
           fetchedUrls.current.delete(url);
+          setFailedUrls((prev) => ({ ...prev, [url]: true }));
         })
         .finally(() => {
           setLoadingUrls((prev) => ({ ...prev, [url]: false }));
         });
     }
-  }, [attachmentUrls]);
+  }, [attachmentUrls, retryTokens]);
+
+  const retryAttachment = React.useCallback((url: string) => {
+    fetchedUrls.current.delete(url);
+    setFailedUrls((prev) => {
+      if (!prev[url]) return prev;
+      const next = { ...prev };
+      delete next[url];
+      return next;
+    });
+    setRetryTokens((prev) => ({ ...prev, [url]: (prev[url] || 0) + 1 }));
+  }, []);
+
+  const releaseTempUrls = (item: PendingItem) => {
+    for (const att of item.message.attachments || []) {
+      if (att.url.startsWith('blob:')) {
+        URL.revokeObjectURL(att.url);
+        tempBlobUrls.current.delete(att.url);
+      }
+    }
+  };
 
   const addFiles = (incoming: FileList | File[]) => {
     setError(null);
@@ -205,26 +466,119 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     setStaged((prev) => [...prev, ...list]);
   };
 
-  const handleSend = async () => {
-    const body = draft.trim();
-    const files = staged;
-    if ((!body && files.length === 0) || sending || disabled) return;
-    setSending(true);
-    setError(null);
+  const runSendTask = async (
+    targetKey: string,
+    item: PendingItem,
+    sender: (body: string, files?: File[]) => Promise<ThreadMessage>,
+  ) => {
     try {
-      const sent = await sendMessage(body, files.length ? files : undefined);
-      if (sent) {
-        setDraft('');
-        setStaged([]);
-      }
+      const sent = await sender(item.body, item.files.length ? item.files : undefined);
+      if (!sent) throw new Error('Message could not be sent');
+      const confirmed: ThreadMessage = { ...sent, isOwn: sent.isOwn ?? true };
+      setLocalSentByConv((prev) => {
+        const list = prev[targetKey] || [];
+        if (list.some((m) => m.id === confirmed.id)) return prev;
+        return { ...prev, [targetKey]: [...list, confirmed] };
+      });
+      setPendingByConv((prev) => {
+        const list = prev[targetKey] || [];
+        if (!list.some((p) => p.tempId === item.tempId)) return prev;
+        return { ...prev, [targetKey]: list.filter((p) => p.tempId !== item.tempId) };
+      });
+      releaseTempUrls(item);
     } catch (err: any) {
-      setError(err.message || 'Failed to send message');
-    } finally {
-      setSending(false);
+      setPendingByConv((prev) => {
+        const list = prev[targetKey] || [];
+        if (!list.some((p) => p.tempId === item.tempId)) return prev;
+        return {
+          ...prev,
+          [targetKey]: list.map((p) =>
+            p.tempId === item.tempId
+              ? { ...p, failed: true, error: err?.message || 'Failed to send message' }
+              : p,
+          ),
+        };
+      });
     }
   };
 
-  const canSend = (draft.trim().length > 0 || staged.length > 0) && !sending && !disabled;
+  const enqueueSend = (
+    targetKey: string,
+    item: PendingItem,
+    sender: (body: string, files?: File[]) => Promise<ThreadMessage>,
+  ) => {
+    const prevQueue = queuesRef.current.get(targetKey) || Promise.resolve();
+    const nextQueue = prevQueue.then(
+      () => runSendTask(targetKey, item, sender),
+      () => runSendTask(targetKey, item, sender),
+    );
+    queuesRef.current.set(targetKey, nextQueue);
+  };
+
+  const handleSend = () => {
+    const body = draft.trim();
+    const files = staged;
+    if ((!body && files.length === 0) || disabled) return;
+
+    const sender = sendMessage;
+    const targetKey = convKey;
+    tempCounterRef.current += 1;
+    const tempId = `temp-${Date.now()}-${tempCounterRef.current}`;
+    const optimisticMessage = createOptimisticMessage({
+      tempId,
+      body,
+      files,
+      viewerRole,
+    });
+    for (const att of optimisticMessage.attachments || []) {
+      if (att.url.startsWith('blob:')) tempBlobUrls.current.add(att.url);
+    }
+    const item: PendingItem = {
+      tempId,
+      body,
+      files,
+      message: optimisticMessage,
+      failed: false,
+    };
+
+    setDraft('');
+    setStaged([]);
+    setError(null);
+    setPendingByConv((prev) => ({
+      ...prev,
+      [targetKey]: [...(prev[targetKey] || []), item],
+    }));
+    forceScrollBottomRef.current = true;
+    scrollToBottom();
+    textareaRef.current?.focus();
+
+    enqueueSend(targetKey, item, sender);
+  };
+
+  const retryPending = (item: PendingItem) => {
+    const sender = sendMessage;
+    const targetKey = convKey;
+    setPendingByConv((prev) => ({
+      ...prev,
+      [targetKey]: (prev[targetKey] || []).map((p) =>
+        p.tempId === item.tempId ? { ...p, failed: false, error: undefined } : p,
+      ),
+    }));
+    forceScrollBottomRef.current = true;
+    enqueueSend(targetKey, item, sender);
+  };
+
+  const dismissPending = (item: PendingItem) => {
+    const targetKey = convKey;
+    setPendingByConv((prev) => {
+      const list = prev[targetKey] || [];
+      if (!list.some((p) => p.tempId === item.tempId)) return prev;
+      return { ...prev, [targetKey]: list.filter((p) => p.tempId !== item.tempId) };
+    });
+    releaseTempUrls(item);
+  };
+
+  const canSend = (draft.trim().length > 0 || staged.length > 0) && !disabled;
 
   return (
     <div className="flex flex-col h-full min-h-[520px] max-h-[calc(100vh-13rem)] rounded-2xl border border-border bg-card overflow-hidden shadow-sm">
@@ -292,7 +646,11 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
           </button>
         )}
 
-        {messages.length === 0 ? (
+        {visibleMessages.length === 0 && loadingMessages ? (
+          <div className="h-full flex items-center justify-center py-16">
+            <Loader2 className="h-6 w-6 animate-spin text-primary" />
+          </div>
+        ) : visibleMessages.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center py-16">
             <span className="h-14 w-14 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mb-3">
               <Send className="h-6 w-6" />
@@ -303,9 +661,10 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
             </p>
           </div>
         ) : (
-          messages.map((message, index) => {
+          visibleMessages.map((message, index) => {
+            const pendingItem = pendingMap.get(message.id);
             const isSelf = message.senderRole === viewerRole || message.isOwn === true;
-            const previous = messages[index - 1];
+            const previous = visibleMessages[index - 1];
             const showDay =
               !previous || formatDay(previous.createdAt) !== formatDay(message.createdAt);
             const attachments = message.attachments || [];
@@ -335,36 +694,53 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
                       isSelf
                         ? 'bg-primary text-primary-foreground rounded-br-sm'
                         : 'bg-card text-foreground border border-border rounded-bl-sm',
+                      pendingItem?.failed && 'ring-2 ring-destructive/50',
+                      pendingItem && !pendingItem.failed && 'opacity-80',
                     )}
                   >
                     {attachments.length > 0 && (
                       <div className={cn('space-y-2', message.body && 'pb-1')}>
                         {attachments.map((attachment) => {
-                          const objectUrl = blobUrls[attachment.url];
-                          const loading = loadingUrls[attachment.url];
+                          const isLocalBlob = attachment.url.startsWith('blob:');
+                          const objectUrl = isLocalBlob
+                            ? attachment.url
+                            : blobUrls[attachment.url];
+                          const failed = !objectUrl && !!failedUrls[attachment.url];
+                          const loading = !objectUrl && !failed;
                           if (isImage(attachment)) {
                             return (
-                              <a
+                              <button
                                 key={attachment.id}
-                                href={objectUrl || undefined}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="block p-1"
-                                title={attachment.name}
+                                type="button"
+                                onClick={() => {
+                                  if (failed) retryAttachment(attachment.url);
+                                  setActiveImageId(attachment.id);
+                                }}
+                                className="group relative block min-w-[180px] max-w-full p-1 text-left rounded-xl cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                                title={`View ${attachment.name}`}
                               >
                                 {objectUrl ? (
-                                  <img
-                                    src={objectUrl}
-                                    alt={attachment.name}
-                                    className="max-h-64 max-w-full rounded-xl object-cover"
-                                  />
+                                  <>
+                                    <img
+                                      src={objectUrl}
+                                      alt={attachment.name}
+                                      className="max-h-64 max-w-full rounded-xl object-cover transition-transform duration-200 group-hover:scale-[1.01]"
+                                    />
+                                    <span className="pointer-events-none absolute bottom-3 right-3 rounded-lg bg-black/55 p-1.5 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100">
+                                      <Maximize2 className="h-3.5 w-3.5" />
+                                    </span>
+                                  </>
                                 ) : (
-                                  <div className="h-32 w-48 rounded-xl bg-black/10 flex items-center justify-center gap-2 text-xs">
-                                    {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImageIcon className="h-4 w-4" />}
-                                    <span>{loading ? 'Loading…' : 'Image unavailable'}</span>
+                                  <div className="h-32 w-48 max-w-full rounded-xl bg-black/10 flex flex-col items-center justify-center gap-2 text-xs">
+                                    {loading ? (
+                                      <Loader2 className="h-4 w-4 animate-spin" />
+                                    ) : (
+                                      <RefreshCw className="h-4 w-4" />
+                                    )}
+                                    <span>{loading ? 'Loading image…' : 'Could not load · Tap to retry'}</span>
                                   </div>
                                 )}
-                              </a>
+                              </button>
                             );
                           }
                           return (
@@ -412,16 +788,48 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
                   </div>
                   <span
                     className={cn(
-                      'mt-1 flex items-center gap-1 text-[10px] text-muted-foreground px-1.5',
+                      'mt-1 flex items-center gap-1.5 text-[10px] text-muted-foreground px-1.5',
                     )}
                   >
-                    {formatTime(message.createdAt)}
-                    {isSelf &&
-                      (message.readAt ? (
-                        <CheckCheck className="h-3.5 w-3.5 text-primary" aria-label="Read" />
-                      ) : (
-                        <Check className="h-3 w-3" aria-label="Sent" />
-                      ))}
+                    {pendingItem?.failed ? (
+                      <>
+                        <AlertCircle className="h-3 w-3 text-destructive" aria-label="Failed to send" />
+                        <span className="text-destructive" title={pendingItem.error}>
+                          Not sent
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => retryPending(pendingItem)}
+                          className="font-semibold text-primary hover:underline"
+                        >
+                          Retry
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => dismissPending(pendingItem)}
+                          className="hover:text-destructive"
+                          aria-label="Discard message"
+                          title="Discard message"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </>
+                    ) : pendingItem ? (
+                      <>
+                        <Loader2 className="h-3 w-3 animate-spin" aria-label="Sending" />
+                        <span>Sending…</span>
+                      </>
+                    ) : (
+                      <>
+                        {formatTime(message.createdAt)}
+                        {isSelf &&
+                          (message.readAt ? (
+                            <CheckCheck className="h-3.5 w-3.5 text-primary" aria-label="Read" />
+                          ) : (
+                            <Check className="h-3 w-3" aria-label="Sent" />
+                          ))}
+                      </>
+                    )}
                   </span>
                 </div>
               </React.Fragment>
@@ -479,7 +887,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
             variant="ghost"
             size="icon"
             className="h-10 w-10 shrink-0"
-            disabled={disabled || sending}
+            disabled={disabled}
             onClick={() => fileInputRef.current?.click()}
             aria-label="Attach file"
             title="Attach images or files"
@@ -536,7 +944,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
             size="icon"
             className="h-10 w-10 shrink-0"
             ref={emojiButtonRef}
-            disabled={disabled || sending}
+            disabled={disabled}
             onClick={() => setShowEmojis((prev) => !prev)}
             aria-label="Insert emoji"
             title="Emoji"
@@ -552,7 +960,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
             onClick={handleSend}
             aria-label="Send message"
           >
-            {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+            <Send className="h-4 w-4" />
           </Button>
         </div>
 
@@ -561,6 +969,128 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
           <span className="shrink-0">{draft.length}/{MESSAGE_MAX_LENGTH}</span>
         </div>
       </div>
+
+      {lightboxOpen && currentLightbox && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={currentLightbox.attachment.name || 'Image preview'}
+              className="fixed inset-0 z-[200] flex flex-col bg-black/90 backdrop-blur-sm animate-fade-in select-none"
+              onClick={closeLightbox}
+            >
+              <div
+                className="flex items-center justify-between gap-4 px-4 sm:px-6 py-3.5 text-white"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="min-w-0 flex items-center gap-3">
+                  <p className="text-sm font-medium truncate max-w-[45vw] sm:max-w-md">
+                    {currentLightbox.attachment.name || 'Image'}
+                  </p>
+                  {lightboxImages.length > 1 && (
+                    <span className="shrink-0 rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-medium tabular-nums">
+                      {activeImageIndex + 1} / {lightboxImages.length}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={downloadCurrentImage}
+                    disabled={!currentLightbox.objectUrl}
+                    className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-white/90 hover:bg-white/15 hover:text-white transition-colors disabled:opacity-40"
+                    title="Download image"
+                  >
+                    <Download className="h-4 w-4" />
+                    <span className="hidden sm:inline">Download</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={closeLightbox}
+                    autoFocus
+                    className="rounded-xl p-2 text-white/90 hover:bg-white/15 hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                    aria-label="Close preview"
+                    title="Close (Esc)"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="relative flex-1 min-h-0 flex items-center justify-center px-4 pb-4 sm:px-16">
+                {lightboxImages.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      showPrevImage();
+                    }}
+                    className="absolute left-3 sm:left-5 z-10 rounded-full bg-white/10 hover:bg-white/25 p-2.5 text-white transition-colors backdrop-blur-sm"
+                    aria-label="Previous image"
+                    title="Previous (←)"
+                  >
+                    <ChevronLeft className="h-5 w-5" />
+                  </button>
+                )}
+
+                {currentLightbox.objectUrl ? (
+                  <img
+                    key={currentLightbox.attachment.id}
+                    src={currentLightbox.objectUrl}
+                    alt={currentLightbox.attachment.name}
+                    onClick={(e) => e.stopPropagation()}
+                    className="max-h-full max-w-full object-contain rounded-lg shadow-2xl cursor-default"
+                  />
+                ) : (
+                  <div
+                    className="flex flex-col items-center gap-3 text-white/80 text-sm"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {currentLightbox.failed ? (
+                      <>
+                        <ImageIcon className="h-8 w-8" />
+                        <span>Could not load this image</span>
+                        <button
+                          type="button"
+                          onClick={() => retryAttachment(currentLightbox.attachment.url)}
+                          className="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 px-4 py-2 text-xs font-semibold text-white transition-colors"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          Retry
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <Loader2 className="h-8 w-8 animate-spin" />
+                        <span>Loading image…</span>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {lightboxImages.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      showNextImage();
+                    }}
+                    className="absolute right-3 sm:right-5 z-10 rounded-full bg-white/10 hover:bg-white/25 p-2.5 text-white transition-colors backdrop-blur-sm"
+                    aria-label="Next image"
+                    title="Next (→)"
+                  >
+                    <ChevronRight className="h-5 w-5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="pb-4 text-center text-xs text-white/50">
+                {lightboxImages.length > 1 ? '← → to browse · Esc to close' : 'Click outside or press Esc to close'}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 };

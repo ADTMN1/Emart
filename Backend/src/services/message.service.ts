@@ -80,16 +80,19 @@ export class MessageService {
     conversationId: string,
     files: Express.Multer.File[],
   ): Promise<StoredMessageAttachment[]> {
-    const stored: StoredMessageAttachment[] = [];
-    try {
-      for (const file of files) {
-        stored.push(await this.attachments.upload(conversationId, file));
-      }
-      return stored;
-    } catch (error) {
-      await Promise.all(stored.map((a) => this.attachments.remove(a)));
-      throw error;
+    if (files.length === 0) return [];
+    const results = await Promise.allSettled(
+      files.map((file) => this.attachments.upload(conversationId, file)),
+    );
+    const stored = results
+      .filter((r): r is PromiseFulfilledResult<StoredMessageAttachment> => r.status === 'fulfilled')
+      .map((r) => r.value);
+    const failed = results.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;
+    if (failed) {
+      await Promise.all(stored.map((a) => this.attachments.remove(a).catch(() => undefined)));
+      throw failed.reason;
     }
+    return stored;
   }
 
   private formatAttachments(
@@ -198,7 +201,8 @@ export class MessageService {
     messages: any[],
     currentUserId?: string,
   ) {
-    const [order, seller] = await Promise.all([
+    const senderIds = [...new Set(messages.map((m) => m.senderUserId))] as string[];
+    const [order, seller, senders] = await Promise.all([
       conversation.orderId
         ? this.prisma.order.findUnique({
             where: { id: conversation.orderId },
@@ -209,12 +213,10 @@ export class MessageService {
         where: { id: conversation.sellerId },
         select: { id: true, storeName: true, userId: true },
       }),
+      senderIds.length > 0
+        ? this.prisma.user.findMany({ where: { id: { in: senderIds } }, select: { id: true, role: true } })
+        : Promise.resolve([]),
     ]);
-
-    const senderIds = [...new Set(messages.map((m) => m.senderUserId))] as string[];
-    const senders = senderIds.length > 0
-      ? await this.prisma.user.findMany({ where: { id: { in: senderIds } }, select: { id: true, role: true } })
-      : [];
     const roleById = new Map(senders.map((u) => [u.id, u.role]));
 
     return {
@@ -421,14 +423,17 @@ export class MessageService {
     if (!conversation) {
       throw new NotFoundError('Conversation not found.');
     }
-    const messages = await this.prisma.message.findMany({
-      where: { conversationId },
-      orderBy: { createdAt: 'asc' },
-    });
+    const [messages, unreadMap] = await Promise.all([
+      this.prisma.message.findMany({
+        where: { conversationId },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.unreadCounts([conversation.id], adminUserId),
+    ]);
     const enriched = await this.enrichMessages(conversation, messages, adminUserId);
     return {
       ...enriched,
-      unreadCount: (await this.unreadCounts([conversation.id], adminUserId)).get(conversation.id) || 0,
+      unreadCount: unreadMap.get(conversation.id) || 0,
     };
   }
 
@@ -448,21 +453,22 @@ export class MessageService {
     const message = await this.prisma.message.create({
       data: this.messageData(conversationId, adminUserId, body, attachments),
     });
-    await this.touchConversation(conversationId);
 
-    await this.notifications.create({
-      userId: conversation.seller.userId,
-      type: NotificationType.MESSAGE,
-      title: 'New message from Marcari23 Admin',
-      body: conversation.order
-        ? `New message regarding Order ${conversation.order.orderNumber}: ${this.notificationPreview(body, attachments)}`
-        : this.notificationPreview(body, attachments),
-      ...(conversation.orderId ? { orderId: conversation.orderId } : {}),
-      conversationId,
-      messageId: message.id,
-    });
-
-    const enriched = await this.enrichMessages(conversation, [message], adminUserId);
+    const [, , enriched] = await Promise.all([
+      this.touchConversation(conversationId),
+      this.notifications.create({
+        userId: conversation.seller.userId,
+        type: NotificationType.MESSAGE,
+        title: 'New message from Marcari23 Admin',
+        body: conversation.order
+          ? `New message regarding Order ${conversation.order.orderNumber}: ${this.notificationPreview(body, attachments)}`
+          : this.notificationPreview(body, attachments),
+        ...(conversation.orderId ? { orderId: conversation.orderId } : {}),
+        conversationId,
+        messageId: message.id,
+      }),
+      this.enrichMessages(conversation, [message], adminUserId),
+    ]);
     return enriched.messages[0];
   }
 
@@ -472,14 +478,16 @@ export class MessageService {
       throw new NotFoundError('Conversation not found.');
     }
     const now = new Date();
-    const result = await this.prisma.message.updateMany({
-      where: { conversationId, senderUserId: { not: adminUserId }, readAt: null },
-      data: { readAt: now },
-    });
-    await this.prisma.notification.updateMany({
-      where: { userId: adminUserId, type: NotificationType.MESSAGE, conversationId, readAt: null },
-      data: { readAt: now },
-    });
+    const [result] = await Promise.all([
+      this.prisma.message.updateMany({
+        where: { conversationId, senderUserId: { not: adminUserId }, readAt: null },
+        data: { readAt: now },
+      }),
+      this.prisma.notification.updateMany({
+        where: { userId: adminUserId, type: NotificationType.MESSAGE, conversationId, readAt: null },
+        data: { readAt: now },
+      }),
+    ]);
     return { updated: result.count };
   }
 
@@ -614,14 +622,17 @@ export class MessageService {
     if (!conversation) {
       throw new NotFoundError('Conversation not found.');
     }
-    const messages = await this.prisma.message.findMany({
-      where: { conversationId },
-      orderBy: { createdAt: 'asc' },
-    });
+    const [messages, unreadMap] = await Promise.all([
+      this.prisma.message.findMany({
+        where: { conversationId },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.unreadCounts([conversation.id], userId),
+    ]);
     const enriched = await this.enrichMessages(conversation, messages, userId);
     return {
       ...enriched,
-      unreadCount: (await this.unreadCounts([conversation.id], userId)).get(conversation.id) || 0,
+      unreadCount: unreadMap.get(conversation.id) || 0,
     };
   }
 
@@ -642,17 +653,18 @@ export class MessageService {
     const message = await this.prisma.message.create({
       data: this.messageData(conversationId, userId, body, attachments),
     });
-    await this.touchConversation(conversationId);
 
-    await this.notifyAdmins(
-      conversation,
-      profile.storeName,
-      this.notificationPreview(body, attachments),
-      message.id,
-      conversation.order?.orderNumber,
-    );
-
-    const enriched = await this.enrichMessages(conversation, [message], userId);
+    const [, , enriched] = await Promise.all([
+      this.touchConversation(conversationId),
+      this.notifyAdmins(
+        conversation,
+        profile.storeName,
+        this.notificationPreview(body, attachments),
+        message.id,
+        conversation.order?.orderNumber,
+      ),
+      this.enrichMessages(conversation, [message], userId),
+    ]);
     return enriched.messages[0];
   }
 
@@ -665,12 +677,11 @@ export class MessageService {
       throw new NotFoundError('Conversation not found.');
     }
     const now = new Date();
-    const result = await this.prisma.message.updateMany({
-      where: { conversationId, senderUserId: { not: userId }, readAt: null },
-      data: { readAt: now },
-    });
-
-    const [byConversation, bySupportConversation] = await Promise.all([
+    const [result, byConversation, bySupportConversation] = await Promise.all([
+      this.prisma.message.updateMany({
+        where: { conversationId, senderUserId: { not: userId }, readAt: null },
+        data: { readAt: now },
+      }),
       this.prisma.notification.updateMany({
         where: { userId, type: NotificationType.MESSAGE, conversationId, readAt: null },
         data: { readAt: now },

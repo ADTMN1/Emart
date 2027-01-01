@@ -958,7 +958,7 @@ export interface NotificationItem {
 
 export async function fetchAuthenticatedBlob(url: string): Promise<Blob> {
   const token = localStorage.getItem('emart_token');
-  const fullUrl = url.startsWith('http') ? url : `${API_BASE_URL}${url.startsWith('/') ? url : `/${url}`}`;
+  const fullUrl = /^(https?:|blob:|data:)/i.test(url) ? url : `${API_BASE_URL}${url.startsWith('/') ? url : `/${url}`}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {

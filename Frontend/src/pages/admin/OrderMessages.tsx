@@ -22,6 +22,15 @@ import {
   type ThreadMessage,
 } from '@/lib/api';
 import { cn } from '@/lib/utils';
+import { useMessagePolling } from '@/lib/useMessagePolling';
+import {
+  applySentToSummaries,
+  normalizeActiveUnread,
+  sameOrderOverview,
+  sameThreadData,
+} from '@/lib/messageChat';
+
+const POLL_INTERVAL_MS = 4000;
 
 /**
  * /admin/orders/:orderId/messages — one conversation per (order, seller).
@@ -44,42 +53,92 @@ export const AdminOrderMessages: React.FC = () => {
   const [threadLoading, setThreadLoading] = React.useState(false);
   const [startingSeller, setStartingSeller] = React.useState<string | null>(null);
 
-  const loadOverview = React.useCallback(async () => {
-    if (!orderId) return;
-    setLoading(true);
-    setError(null);
-    try {
-      setData(await messageApi.adminConversations(orderId));
-    } catch (err: any) {
-      setError(err.message || 'Failed to load conversations');
-    } finally {
-      setLoading(false);
-    }
-  }, [orderId]);
+  const threadSeqRef = React.useRef(0);
+  const activeConvRef = React.useRef<string | null>(null);
+  const markingReadRef = React.useRef<Set<string>>(new Set());
 
-  const loadThread = React.useCallback(
-    async (conversationId: string) => {
-      setThreadLoading(true);
+  const loadOverview = React.useCallback(
+    async (quiet = false) => {
+      if (!orderId) return;
+      if (!quiet) setLoading(true);
       try {
-        // Mark inbox messages read immediately so the bell badge stays fresh.
-        const [threadRes] = await Promise.all([
-          messageApi.adminMessages(conversationId),
-          messageApi.adminMarkRead(conversationId).catch(() => ({ updated: 0 })),
-        ]);
-        setThread(threadRes);
-        setActiveConv(conversationId);
-        notificationsChanged();
-      } catch (err: any) {
-        toast({
-          variant: 'error',
-          title: 'Failed to load messages',
-          description: err.message || 'Could not load the conversation.',
+        const res = await messageApi.adminConversations(orderId);
+        setData((prev) => {
+          const activeId = activeConvRef.current;
+          const visible =
+            typeof document === 'undefined' || document.visibilityState !== 'hidden';
+          const normalized: AdminOrderConversations = {
+            ...res,
+            conversations: normalizeActiveUnread(res.conversations || [], activeId, visible),
+          };
+          return sameOrderOverview(prev, normalized) ? prev : normalized;
         });
+        setError(null);
+      } catch (err: any) {
+        if (!quiet) setError(err.message || 'Failed to load conversations');
       } finally {
-        setThreadLoading(false);
+        if (!quiet) setLoading(false);
       }
     },
-    [toast],
+    [orderId],
+  );
+
+  const markReadAndSync = React.useCallback(async (conversationId: string) => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (markingReadRef.current.has(conversationId)) return;
+    markingReadRef.current.add(conversationId);
+    try {
+      await messageApi.adminMarkRead(conversationId);
+      setData((prev) => {
+        if (!prev || !prev.conversations.some((c) => c.id === conversationId && c.unreadCount > 0)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          conversations: prev.conversations.map((c) =>
+            c.id === conversationId ? { ...c, unreadCount: 0 } : c,
+          ),
+        };
+      });
+      notificationsChanged();
+    } catch {
+      // Ignore transient read-receipt failures; polling will retry.
+    } finally {
+      markingReadRef.current.delete(conversationId);
+    }
+  }, []);
+
+  const loadThread = React.useCallback(
+    async (conversationId: string, quiet = false) => {
+      const seq = ++threadSeqRef.current;
+      const switching = activeConvRef.current !== conversationId;
+      activeConvRef.current = conversationId;
+      if (switching) {
+        setActiveConv(conversationId);
+        setThread(null);
+      }
+      if (!quiet) setThreadLoading(true);
+      try {
+        const threadRes = await messageApi.adminMessages(conversationId);
+        if (seq !== threadSeqRef.current || activeConvRef.current !== conversationId) return null;
+        setThread((prev) => (sameThreadData(prev, threadRes) ? prev : threadRes));
+        setActiveConv(conversationId);
+        if (!quiet || threadRes.unreadCount > 0) void markReadAndSync(conversationId);
+        return threadRes;
+      } catch (err: any) {
+        if (!quiet && seq === threadSeqRef.current) {
+          toast({
+            variant: 'error',
+            title: 'Failed to load messages',
+            description: err.message || 'Could not load the conversation.',
+          });
+        }
+        return null;
+      } finally {
+        if (!quiet && seq === threadSeqRef.current) setThreadLoading(false);
+      }
+    },
+    [toast, markReadAndSync],
   );
 
   React.useEffect(() => {
@@ -92,6 +151,14 @@ export const AdminOrderMessages: React.FC = () => {
   //  - multiple sellers + one conversation -> open that one; otherwise let the
   //    admin pick which seller to message (one conversation per order+seller).
   const autoResolvedRef = React.useRef(false);
+  React.useEffect(() => {
+    autoResolvedRef.current = false;
+    activeConvRef.current = null;
+    threadSeqRef.current += 1;
+    setActiveConv(null);
+    setThread(null);
+  }, [orderId]);
+
   React.useEffect(() => {
     if (!data || !orderId || autoResolvedRef.current || thread || threadLoading) {
       return;
@@ -141,11 +208,11 @@ export const AdminOrderMessages: React.FC = () => {
 
   const handleStart = async (sellerId: string) => {
     if (!orderId) return;
+    autoResolvedRef.current = true;
     setStartingSeller(sellerId);
     try {
       const res = await messageApi.adminEnsureConversation(orderId, sellerId);
-      await loadOverview();
-      await loadThread(res.id);
+      await Promise.all([loadOverview(true), loadThread(res.id)]);
     } catch (err: any) {
       toast({
         variant: 'error',
@@ -157,27 +224,37 @@ export const AdminOrderMessages: React.FC = () => {
     }
   };
 
-  React.useEffect(() => {
-    if (!activeConv) return;
-    const timer = window.setInterval(() => {
-      messageApi
-        .adminMessages(activeConv)
-        .then((res) => setThread(res))
-        .catch(() => undefined);
-    }, 10000);
-    return () => window.clearInterval(timer);
-  }, [activeConv]);
+  const refreshVisible = React.useCallback(async () => {
+    const convId = activeConvRef.current;
+    await Promise.all([
+      loadOverview(true),
+      convId ? loadThread(convId, true) : Promise.resolve(),
+    ]);
+  }, [loadOverview, loadThread]);
 
-  const handleSend = async (body: string, files?: File[]): Promise<ThreadMessage> => {
-    if (!activeConv) throw new Error('No conversation selected');
-    const sent = await messageApi.adminSendMessage(activeConv, body, files);
-    const refreshed = await messageApi.adminMessages(activeConv);
-    setThread(refreshed);
-    notificationsChanged();
-    return sent;
-  };
+  useMessagePolling(refreshVisible, POLL_INTERVAL_MS, Boolean(orderId));
 
-  if (loading) {
+  const handleSend = React.useCallback(
+    async (body: string, files?: File[]): Promise<ThreadMessage> => {
+      const convId = activeConv;
+      if (!convId) throw new Error('No conversation selected');
+      const sent = await messageApi.adminSendMessage(convId, body, files);
+      setData((prev) =>
+        prev
+          ? { ...prev, conversations: applySentToSummaries(prev.conversations, convId, sent, false) }
+          : prev,
+      );
+      if (activeConvRef.current === convId) void loadThread(convId, true);
+      void loadOverview(true);
+      notificationsChanged();
+      return sent;
+    },
+    [activeConv, loadOverview, loadThread],
+  );
+
+  const activeThread = thread && thread.conversation.id === activeConv ? thread : null;
+
+  if (loading && !data) {
     return (
       <div className="flex items-center justify-center h-96">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -283,9 +360,11 @@ export const AdminOrderMessages: React.FC = () => {
                           variant={active ? 'primary' : 'outline'}
                           size="sm"
                           className="w-full"
-                          disabled={threadLoading}
                           rightIcon={<ChevronRight className="h-4 w-4" />}
-                          onClick={() => loadThread(conv.id)}
+                          onClick={() => {
+                            autoResolvedRef.current = true;
+                            void loadThread(conv.id);
+                          }}
                         >
                           {active ? 'Viewing conversation' : 'Open conversation'}
                         </Button>
@@ -310,12 +389,16 @@ export const AdminOrderMessages: React.FC = () => {
 
           {/* Thread */}
           <div className="space-y-4">
-            {thread ? (
+            {activeConv ? (
               <>
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <p className="text-sm text-muted-foreground">
                     Conversation with{' '}
-                    <span className="font-semibold text-foreground">{thread.seller?.storeName}</span>
+                    <span className="font-semibold text-foreground">
+                      {activeThread?.seller?.storeName ||
+                        data.sellers.find((s) => s.id === data.conversations.find((c) => c.id === activeConv)?.sellerId)?.storeName ||
+                        'Seller'}
+                    </span>
                   </p>
                   <Link
                     to={`/admin/orders/${orderId}`}
@@ -326,12 +409,20 @@ export const AdminOrderMessages: React.FC = () => {
                   </Link>
                 </div>
                 <MessageThread
-                  messages={thread.messages}
+                  conversationKey={activeConv}
+                  messages={activeThread?.messages || []}
+                  loadingMessages={!activeThread && threadLoading}
                   viewerRole="admin"
                   sendMessage={handleSend}
-                  title={thread.seller?.storeName || 'Seller'}
+                  title={
+                    activeThread?.seller?.storeName ||
+                    data.sellers.find((s) => s.id === data.conversations.find((c) => c.id === activeConv)?.sellerId)?.storeName ||
+                    'Seller'
+                  }
                   subtitle={`Order ${data.order.orderNumber} · Marcari23 admin`}
-                  onRefresh={() => activeConv && loadThread(activeConv)}
+                  onRefresh={() => {
+                    if (activeConvRef.current) void loadThread(activeConvRef.current);
+                  }}
                   refreshing={threadLoading}
                 />
               </>
